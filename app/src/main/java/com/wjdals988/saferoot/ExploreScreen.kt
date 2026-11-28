@@ -72,13 +72,13 @@ internal fun ExploreScreen(
     val repo = model.repository
     val filters = model.filters
 
-    val visible by produceState(emptyList<Facility>(), repo, viewport, filters) {
+    val visible = produceState(emptyList<Facility>(), repo, viewport, filters) {
         value = withContext(Dispatchers.Default) {
             if (repo == null || viewport == null || viewport.zoom < FACILITY_ZOOM) emptyList() else {
                 repo.query(viewport.south, viewport.west, viewport.north, viewport.east, filters)
             }
         }
-    }
+    }.value
     val nearby by produceState(emptyList<Facility>(), repo, viewport?.center) {
         value = withContext(Dispatchers.Default) {
             val center = viewport?.center ?: CITY_CENTER
@@ -93,6 +93,13 @@ internal fun ExploreScreen(
                 .toList()
         }
     }
+    val routes = model.routes
+    val useAlternative = model.useAlternative
+    val start = model.start?.point
+    val destination = model.destination?.point
+    val userLocation = model.userLocation
+    val selection = model.selected?.point()?.takeIf { model.panel == Panel.DETAIL }
+    val cameraRequest = model.cameraRequest
     SideEffect {
         map.onViewport = { model.viewport = it }
         map.onTap = model::onMapTap
@@ -100,9 +107,7 @@ internal fun ExploreScreen(
         map.onBasemapState = { basemap = it }
         map.setNightMode(nightMap)
         map.render(
-            visible, model.routes, model.useAlternative, model.start?.point, model.destination?.point,
-            model.userLocation, model.selected?.point()?.takeIf { model.panel == Panel.DETAIL },
-            model.cameraRequest,
+            visible, routes, useAlternative, start, destination, userLocation, selection, cameraRequest,
         )
     }
 
