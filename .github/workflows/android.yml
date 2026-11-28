@@ -1,0 +1,44 @@
+name: Android build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build and verify
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:bundleRelease
+      - name: Verify packaged data
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          for archive, prefix in [
+              ("app/build/outputs/apk/debug/app-debug.apk", "assets/"),
+              ("app/build/outputs/bundle/release/app-release.aab", "base/assets/"),
+          ]:
+              with ZipFile(archive) as package:
+                  for name in ("facilities.tsv.gzip", "routing_seoul.bin.gzip"):
+                      with package.open(prefix + name) as data:
+                          assert data.read(2) == bytes((31, 139)), (archive, name)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gilgyeot-android
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

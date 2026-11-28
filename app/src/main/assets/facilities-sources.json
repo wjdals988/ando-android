@@ -1,0 +1,51 @@
+[
+  {
+    "title": "행정안전부 CCTV정보",
+    "url": "https://www.data.go.kr/data/15075538/fileData.do",
+    "license": "이용허락범위 제한 없음",
+    "coverage": "서울 25개 자치구 생활방범·어린이보호 CCTV 설치 지점",
+    "reference": "2022-06-24~2026-11-26 · 상세 화면에 기준일 표시"
+  },
+  {
+    "title": "서울특별시 안심귀갓길 안전시설물",
+    "url": "https://data.seoul.go.kr/dataList/OA-21696/F/1/datasetView.do",
+    "license": "공공누리 제1유형 (출처표시)",
+    "coverage": "서울 안심귀갓길 조사 지점의 보안등·안심벨",
+    "reference": "2022년 현장 조사 · 상세 화면에 조사일 표시"
+  },
+  {
+    "title": "OpenStreetMap 경찰관서",
+    "url": "https://www.openstreetmap.org/copyright",
+    "license": "© OpenStreetMap contributors (ODbL 1.0)",
+    "coverage": "서울의 지도에 등록된 경찰서·지구대·파출소·치안센터",
+    "reference": "2026-11-28 지도 스냅샷"
+  },
+  {
+    "title": "OpenStreetMap 가로등",
+    "url": "https://www.openstreetmap.org/copyright",
+    "license": "© OpenStreetMap contributors (ODbL 1.0)",
+    "coverage": "서울의 지도에 등록된 실외 가로등",
+    "reference": "2026-11-28 지도 스냅샷"
+  },
+  {
+    "title": "서울특별시 스마트폴 운영 현황",
+    "url": "https://data.seoul.go.kr/dataList/OA-23001/F/1/datasetView.do",
+    "license": "이용허락범위 제한 없음",
+    "coverage": "좌표와 CCTV·조명·비상벨 탑재 정보가 있는 스마트폴",
+    "reference": "2025년 12월 설치 현황"
+  },
+  {
+    "title": "서울특별시 안심귀갓길 서비스",
+    "url": "https://data.seoul.go.kr/dataList/OA-21697/F/1/datasetView.do",
+    "license": "공공누리 제1유형 (출처표시)",
+    "coverage": "서울 안심귀갓길 인근 안심지킴이집 · 운영 여부 확인 필요",
+    "reference": "2022년 현장 조사 · 상세 화면에 조사일 표시"
+  },
+  {
+    "title": "서울특별시 동대문구 안심지킴이집",
+    "url": "https://data.seoul.go.kr/dataList/OA-22566/F/1/datasetView.do",
+    "license": "이용허락범위 제한 없음",
+    "coverage": "동대문구가 운영 중으로 표시한 지킴이집 · 현재 운영 여부 확인 필요",
+    "reference": "2026-02-10 기준"
+  }
+]
