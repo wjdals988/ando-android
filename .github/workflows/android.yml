@@ -37,6 +37,9 @@ jobs:
                   with package.open(prefix + "basemap-seoul.geojson") as data:
                       features = load(data)["features"]
                       assert {"river", "park", "primary"} <= {f["properties"]["kind"] for f in features}
+                  with package.open(prefix + "basemap-seoul-streets.geojson") as data:
+                      streets = load(data)["features"]
+                      assert {"local", "path"} == {f["properties"]["kind"] for f in streets}
                   for name in ("facilities.tsv.gzip", "routing_seoul.bin.gzip"):
                       with package.open(prefix + name) as data:
                           assert data.read(2) == bytes((31, 139)), (archive, name)

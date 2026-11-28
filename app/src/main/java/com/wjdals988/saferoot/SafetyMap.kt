@@ -77,6 +77,13 @@ internal class SafetyMap(
     init {
         view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         view.addOnDidFailLoadingMapListener { if (!handlingFallback) loadFallback() }
+        view.addOnStyleImageMissingListener { id ->
+            if (id.startsWith("offline-group-")) {
+                id.removePrefix("offline-group-").toIntOrNull()?.let { count ->
+                    activeStyle?.addImage(id, clusterCountBitmap(count, density))
+                }
+            }
+        }
         view.addOnDidFinishRenderingMapListener { fullyRendered ->
             if (fullyRendered && activeStyle != null && !handlingFallback && basemapState == BasemapState.LOADING) {
                 timeout?.let(view::removeCallbacks)
@@ -253,6 +260,23 @@ internal class SafetyMap(
         area("park", "#CFDFCA", "#283D38")
         area("river", "#B7D3E1", "#20425B")
         road("boundary", "#96A5A1", "#607184", 1.5f)
+        style.addSource(GeoJsonSource("local-streets", URI("asset://basemap-seoul-streets.geojson")))
+        val streets = eq(get("kind"), literal("local"))
+        style.addLayer(LineLayer("local-street-edge", "local-streets").withFilter(streets)
+            .withProperties(
+                lineColor(if (night) "#263543" else "#BCC9C5"), lineWidth(3.7f),
+                lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            ).apply { minZoom = 14.0f })
+        style.addLayer(LineLayer("local-street", "local-streets").withFilter(streets)
+            .withProperties(
+                lineColor(if (night) "#516070" else "#FFFCF7"), lineWidth(2.35f),
+                lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            ).apply { minZoom = 14.0f })
+        style.addLayer(LineLayer("local-walkway", "local-streets")
+            .withFilter(eq(get("kind"), literal("path"))).withProperties(
+                lineColor(if (night) "#788776" else "#8CA195"), lineWidth(1.25f),
+                lineDasharray(arrayOf(1.2f, 1.7f)),
+            ).apply { minZoom = 15.25f })
         road("secondary", "#FFFCF6", "#435365", 1.5f)
         road("primary", "#D7AE75", "#7A694F", 2.2f)
 
@@ -333,7 +357,7 @@ internal class SafetyMap(
                 lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)))
 
         style.addSource(GeoJsonSource(
-            "sites", GeoJsonOptions().withCluster(true).withClusterRadius(29).withClusterMaxZoom(16),
+            "sites", GeoJsonOptions().withCluster(true).withClusterRadius(29).withClusterMaxZoom(15),
         ))
         val clustered = has("point_count")
         style.addLayer(CircleLayer("site-groups", "sites").withFilter(clustered).withProperties(
@@ -345,6 +369,12 @@ internal class SafetyMap(
                 textField(Expression.toString(get("point_count"))), textFont(arrayOf("Noto Sans Regular")), textSize(11f),
                 textColor(Paper.toArgb()), textAllowOverlap(true),
             ))
+        } else {
+            style.addLayer(SymbolLayer("offline-site-group-labels", "sites").withFilter(clustered)
+                .withProperties(
+                    iconImage(Expression.concat(literal("offline-group-"), Expression.toString(get("point_count")))),
+                    iconAllowOverlap(true), iconIgnorePlacement(true),
+                ))
         }
         for (type in FacilityType.entries) {
             style.addImage("site-${type.name}", facilityBitmap(type, (36 * density).roundToInt()))

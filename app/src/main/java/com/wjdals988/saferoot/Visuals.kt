@@ -185,6 +185,22 @@ internal fun positionMarkerBitmap(marker: PositionMarker, pixels: Int): Bitmap {
     return bitmap
 }
 
+internal fun clusterCountBitmap(count: Int, density: Float): Bitmap {
+    val pixels = (28f * density).toInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(pixels, pixels, Bitmap.Config.ARGB_8888)
+    bitmap.density = (density * 160f).toInt()
+    val canvas = Canvas(bitmap)
+    val center = pixels / 2f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Paper.toArgb()
+        textAlign = Paint.Align.CENTER
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+        textSize = (if (count >= 1000) 8.5f else 11f) * density
+    }
+    canvas.drawText(count.toString(), center, center - (paint.ascent() + paint.descent()) / 2f, paint)
+    return bitmap
+}
+
 private fun glyphBitmap(glyph: Glyph, argb: Int): Bitmap {
     val bitmap = Bitmap.createBitmap(72, 72, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)

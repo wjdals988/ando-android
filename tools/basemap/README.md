@@ -23,3 +23,13 @@ curl -fsSLo /tmp/han-3769500.json https://api.openstreetmap.org/api/0.6/relation
 ```
 
 출력은 WGS84 GeoJSON FeatureCollection입니다. `kind`는 `river`, `park`, `primary`, `secondary`, `boundary`, `neighborhood` 중 하나이며 이름이 있는 지형과 행정·역 지점에는 한국어 `name`을 제공합니다. 2026년 11월 28일 스냅샷은 411개 피처이며 642,981바이트입니다.
+
+## 확대 시 생활도로
+
+`app/src/main/assets/basemap-seoul-streets.geojson`에는 같은 서울 원본과 경계를 사용해 만든 확대용 도로가 들어 있습니다. `kind=local`은 주거도로와 생활도로, `kind=path`는 보행자도로와 보행로입니다. 원본에서 확인되는 사유·제한 통행 도로, 대지 안 주차·진입로, 실내 구간과 이미 표시되는 주요 도로는 제외합니다. 보도와 횡단보도는 겹침을 줄이기 위해 이 배경 레이어에서 뺐습니다. 경로 검색의 접근성 판단에는 별도 도보 그래프가 사용됩니다.
+
+```sh
+/tmp/gilgyeot-basemap-env/bin/python -B tools/basemap/build_streets.py /tmp/seoul-non-military.osm.pbf
+```
+
+도로와 보행로는 0.02도 격자의 MultiLineString으로 묶습니다. 2026년 11월 28일 스냅샷 기준 372개 피처이고 원본 GeoJSON은 4,411,828바이트입니다.

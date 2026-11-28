@@ -272,7 +272,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         positionIsApproximate = approximate
         initialLocation = InitialLocation.READY
         if (action == LocationAction.INITIAL) {
-            if (mayCenterOnInitialLocation) moveTo(point, if (approximate) 14.4 else 16.6)
+            if (mayCenterOnInitialLocation) moveTo(point, if (approximate) 14.4 else 16.1)
         } else if (action == LocationAction.ROUTE_START) {
             setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
             panel = Panel.PLAN
