@@ -11,9 +11,9 @@ Android 8.0(API 26) 이상에서 실행합니다. 개발에는 JDK 17과 Android
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-첫 화면은 서울시립대 인근에서 시작합니다. 주변 시설 목록이나 역·시설 검색을 열거나 도보 경로 비교에서 출발지와 목적지를 검색하고 지도에서 직접 선택할 수 있습니다. 예를 들어 회기역에서 서울시립대학교까지의 경로를 비교할 수 있습니다.
+위치 권한을 허용하면 첫 화면을 현재 위치로 이동합니다. 위치를 확인하기 전에는 서울 중심 지도를 보여줍니다. 주변 시설 목록이나 역·시설 검색을 열거나 도보 경로 비교에서 출발지와 목적지를 검색하고 지도에서 직접 선택할 수 있습니다. 예를 들어 회기역에서 서울시립대학교까지의 경로를 비교할 수 있습니다.
 
-경로 계산과 시설 검색은 내장 데이터로 작동합니다. 배경 지도는 OpenFreeMap 인터넷 연결을 사용합니다. 배경 지도를 불러올 수 없을 때도 시설 목록과 검색, 도보 경로 계산을 사용할 수 있습니다.
+시설 검색과 도보 경로 계산에는 내장 데이터를 사용합니다. 배경 지도는 OpenFreeMap으로 제공하고, 인증값이 설정된 빌드에서는 네이버 지도를 사용합니다. 온라인 타일을 열 수 없을 때는 서울 오프라인 지도, 시설 목록, 검색과 경로 계산을 사용할 수 있습니다.
 
 ## 원본과 데이터
 
@@ -21,6 +21,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - [시설 데이터의 출처, 지원 범위 및 갱신](docs/facility-data.md)
 - [도보 경로 산정 방식과 보행망 갱신](docs/routing.md)
 - [개인정보처리방침](docs/privacy.md)
+- [1.1 디자인 검토](docs/design-review-1.1.md)
 - [Android 배포 절차와 검증 항목](docs/release.md)
 
 OpenStreetMap 기여자 데이터는 [ODbL 1.0](https://www.openstreetmap.org/copyright) 조건을 따릅니다. 배경 지도는 OpenFreeMap과 OpenMapTiles를 사용하고, 지자체 시설 데이터는 시설 출처 문서에 표기된 조건을 따릅니다.

@@ -4,7 +4,21 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val naverMapClientId = providers.gradleProperty("NAVER_MAP_CLIENT_ID")
+    .orElse(providers.environmentVariable("NAVER_MAP_CLIENT_ID"))
+    .orElse("")
+    .get()
+    .trim()
+require(naverMapClientId.matches(Regex("[A-Za-z0-9_-]{0,128}"))) {
+    "NAVER_MAP_CLIENT_ID must be the Android Maps Client ID from NAVER Cloud Platform."
+}
+
+val useNaverMap = naverMapClientId.isNotBlank()
+
 android {
+    sourceSets.named("main") {
+        java.srcDir(if (useNaverMap) "src/naver/java" else "src/openMap/java")
+    }
     namespace = "com.wjdals988.saferoot"
     compileSdk = 36
 
@@ -12,8 +26,9 @@ android {
         applicationId = "com.wjdals988.saferoot"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        buildConfigField("String", "NAVER_MAP_CLIENT_ID", "\"$naverMapClientId\"")
     }
 
     val releaseKeystore = providers.environmentVariable("GILGYEOT_KEYSTORE_PATH")
@@ -36,6 +51,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -57,6 +73,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("org.maplibre.gl:android-sdk:13.8.0")
+    if (useNaverMap) implementation("com.naver.maps:map-sdk:3.24.1")
 
     testImplementation("junit:junit:4.13.2")
 }

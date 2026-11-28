@@ -15,6 +15,8 @@ import com.wjdals988.saferoot.routing.RoutePoint
 import com.wjdals988.saferoot.routing.RouteRouter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -22,8 +24,8 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-internal val CITY_CENTER = RoutePoint(37.5818, 127.0556)
-internal const val CITY_ZOOM = 16.0
+internal val CITY_CENTER = RoutePoint(37.5663, 126.9779)
+internal const val CITY_ZOOM = 14.7
 internal const val FACILITY_ZOOM = 11.5
 
 internal data class Viewport(
@@ -48,11 +50,24 @@ internal data class CameraRequest(
     val id: Long = System.nanoTime(),
 )
 
-internal enum class Panel { NEARBY, DETAIL, SEARCH, PLAN, RESULTS, HELP, ABOUT }
+internal enum class Panel { NEARBY, DETAIL, SEARCH, PLAN, RESULTS, HELP, ABOUT, FILTERS }
 internal enum class Endpoint(val title: String) { START("출발지"), DESTINATION("목적지") }
-internal enum class LocationAction { CENTER, ROUTE_START, SHARE }
+internal enum class LocationAction { INITIAL, CENTER, ROUTE_START, SHARE }
+internal enum class InitialLocation { WAITING, PERMISSION, FIXING, READY, DENIED, UNAVAILABLE }
+internal enum class MapTheme(val label: String) { SYSTEM("시스템"), DAY("밝게"), NIGHT("어둡게") }
 
 internal class ExploreModel(application: Application) : AndroidViewModel(application) {
+    private val mapPreferences = application.getSharedPreferences("map_appearance", android.content.Context.MODE_PRIVATE)
+    var mapTheme by mutableStateOf(
+        MapTheme.entries.firstOrNull { it.name == mapPreferences.getString("theme", null) } ?: MapTheme.SYSTEM,
+    )
+        private set
+
+    fun changeMapTheme(theme: MapTheme) {
+        mapTheme = theme
+        mapPreferences.edit().putString("theme", theme.name).apply()
+    }
+
     var repository by mutableStateOf<FacilityRepository?>(null)
         private set
     var datasetError by mutableStateOf(false)
@@ -68,6 +83,10 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     var userLocation by mutableStateOf<RoutePoint?>(null)
         private set
     var locationBusy by mutableStateOf(false)
+    var initialLocation by mutableStateOf(InitialLocation.WAITING)
+    private var mayCenterOnInitialLocation = true
+    var positionIsApproximate by mutableStateOf(false)
+        private set
     var picking by mutableStateOf<Endpoint?>(null)
         private set
     var searchEndpoint by mutableStateOf<Endpoint?>(null)
@@ -86,6 +105,8 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         private set
     var message by mutableStateOf<String?>(null)
     var searchText by mutableStateOf("")
+    var searching by mutableStateOf(false)
+        private set
     var searchResults by mutableStateOf<List<Place>>(emptyList())
         private set
 
@@ -141,10 +162,15 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     fun select(facility: Facility, move: Boolean) {
         selected = facility
         panel = Panel.DETAIL
-        if (move) moveTo(facility.point())
+        if (move) {
+            cancelInitialCentering()
+            filters = filters + facility.type
+            moveTo(facility.point(), 16.7)
+        }
     }
 
     fun onMapTap(point: RoutePoint, facilityId: String?) {
+        cancelInitialCentering()
         val endpoint = picking
         if (endpoint != null) {
             val facility = facilityId?.let { repository?.find(it) }
@@ -159,6 +185,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun beginMapPick(endpoint: Endpoint) {
+        cancelInitialCentering()
         panel = null
         picking = endpoint
     }
@@ -173,6 +200,8 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         searchText = ""
         searchResults = emptyList()
         searchJob?.cancel()
+        searching = false
+        cancelInitialCentering()
         panel = Panel.SEARCH
     }
 
@@ -180,30 +209,33 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         searchText = text
         searchJob?.cancel()
         val query = text.trim()
-        if (query.isEmpty()) {
-            searchResults = emptyList()
-            return
-        }
+        searchResults = emptyList()
+        searching = query.isNotEmpty()
+        if (query.isEmpty() || repository == null) return
         val center = viewport?.center ?: CITY_CENTER
         val facilities = repository?.all.orEmpty()
         val indexedPlaces = places
         searchJob = viewModelScope.launch {
+            delay(130)
             searchResults = withContext(Dispatchers.Default) {
                 val words = query.split(Regex("\\s+"))
                 fun matches(value: String) = words.all { value.contains(it, ignoreCase = true) }
                 val foundPlaces = indexedPlaces.filter { matches(it.name) }
+                val scope = this
                 val foundFacilities = facilities.asSequence().filter {
-                    matches("${it.name} ${it.address}")
+                    scope.ensureActive()
+                    words.all { word ->
+                        it.name.contains(word, ignoreCase = true) || it.address.contains(word, ignoreCase = true)
+                    }
                 }.map(Facility::asPlace)
                 (foundPlaces.asSequence() + foundFacilities)
                     .sortedWith(
                         compareByDescending<Place> { it.name.equals(query, ignoreCase = true) }
                             .thenByDescending { it.name.startsWith(query, ignoreCase = true) }
                             .thenBy { distanceMeters(center, it.point) },
-                    )
-                    .take(36)
-                    .toList()
+                    ).take(36).toList()
             }
+            searching = false
         }
     }
 
@@ -237,15 +269,41 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
 
     fun onLocation(point: RoutePoint, action: LocationAction, approximate: Boolean) {
         userLocation = point
-        if (action == LocationAction.ROUTE_START) {
+        positionIsApproximate = approximate
+        initialLocation = InitialLocation.READY
+        if (action == LocationAction.INITIAL) {
+            if (mayCenterOnInitialLocation) moveTo(point, if (approximate) 14.4 else 16.6)
+        } else if (action == LocationAction.ROUTE_START) {
             setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
             panel = Panel.PLAN
         } else if (action == LocationAction.CENTER) {
-            moveTo(point, if (approximate) 14.0 else 16.2)
+            moveTo(point, if (approximate) 14.4 else 16.6)
         }
     }
 
-    fun moveToCity() = moveTo(CITY_CENTER, CITY_ZOOM)
+    fun cancelInitialCentering() {
+        mayCenterOnInitialLocation = false
+    }
+
+    fun nudgeMap(vertical: Double, horizontal: Double): Boolean {
+        val current = viewport ?: return false
+        val point = RoutePoint(
+            (current.center.latitude + (current.north - current.south) * vertical).coerceIn(-84.0, 84.0),
+            (current.center.longitude + (current.east - current.west) * horizontal).coerceIn(-180.0, 180.0),
+        )
+        cancelInitialCentering()
+        moveTo(point, current.zoom)
+        return true
+    }
+
+    fun moveToCity() {
+        cancelInitialCentering()
+        moveTo(CITY_CENTER, CITY_ZOOM)
+    }
+
+    fun restoreViewport(current: Viewport?) {
+        if (current != null) moveTo(current.center, current.zoom)
+    }
 
     fun selectRoute(alternative: Boolean) {
         useAlternative = alternative && routes?.alternative != null

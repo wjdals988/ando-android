@@ -20,17 +20,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK packages
         run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Compile optional NAVER provider
+        run: ./gradlew -PNAVER_MAP_CLIENT_ID=sdkCompileCheck :app:compileDebugKotlin
       - name: Build and verify
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:bundleRelease
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:bundleRelease
       - name: Verify packaged data
         run: |
           python3 - <<'PY'
+          from json import load
           from zipfile import ZipFile
           for archive, prefix in [
               ("app/build/outputs/apk/debug/app-debug.apk", "assets/"),
               ("app/build/outputs/bundle/release/app-release.aab", "base/assets/"),
           ]:
               with ZipFile(archive) as package:
+                  with package.open(prefix + "basemap-seoul.geojson") as data:
+                      features = load(data)["features"]
+                      assert {"river", "park", "primary"} <= {f["properties"]["kind"] for f in features}
                   for name in ("facilities.tsv.gzip", "routing_seoul.bin.gzip"):
                       with package.open(prefix + name) as data:
                           assert data.read(2) == bytes((31, 139)), (archive, name)

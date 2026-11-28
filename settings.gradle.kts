@@ -10,6 +10,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        exclusiveContent {
+            forRepository { maven("https://repository.map.naver.com/archive/maven") }
+            filter { includeGroup("com.naver.maps") }
+        }
     }
 }
 rootProject.name = "Gilgyeot"

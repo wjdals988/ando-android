@@ -21,8 +21,9 @@ data class RouteFacility(val id: String, val latitude: Double, val longitude: Do
 data class RoutePath(
     val points: List<RoutePoint>,
     val distanceMeters: Double,
-    val facilityCount: Int,
+    val facilityIds: Set<String>,
 ) {
+    val facilityCount: Int get() = facilityIds.size
     val durationMinutes: Int get() = ceil(distanceMeters / 75).toInt()
 }
 
@@ -62,14 +63,14 @@ class RouteRouter private constructor(
         val limit = min(standard.distanceMeters * MAX_DETOUR_FACTOR, standard.distanceMeters + MAX_DETOUR_METERS)
         val corridor = Corridor(startSnap.vertex, endSnap.vertex, limit)
         val facilityGrid = FacilityGrid(facilities, corridor)
-        val standardCount = facilityGrid.countAlong(standard)
-        val alternate = if (facilityGrid.size > standardCount) {
-            findAlternative(standard, standardCount, corridor, facilityGrid)
+        val standardFacilities = facilityGrid.facilityIdsAlong(standard)
+        val alternate = if (facilityGrid.size > standardFacilities.size) {
+            findAlternative(standard, standardFacilities.size, corridor, facilityGrid)
         } else {
             null
         }
         return RouteOptions(
-            standard.toPath(standardCount), alternate, startSnap.offsetMeters, endSnap.offsetMeters,
+            standard.toPath(standardFacilities), alternate, startSnap.offsetMeters, endSnap.offsetMeters,
         )
     }
 
@@ -87,7 +88,7 @@ class RouteRouter private constructor(
         }
         val rewards = ByteArray(targets.size)
         var best: Walk? = null
-        var bestCount = standardCount
+        var bestFacilities = emptySet<String>()
         for ((reward, overlapCost) in PREFERENCES) {
             val candidate = search(start, end, corridor, minimumMultiplier = 1.0 - reward) { from, edge, to ->
                 if (rewards[edge].toInt() == 0) {
@@ -99,13 +100,17 @@ class RouteRouter private constructor(
             } ?: continue
             if (candidate.distanceMeters > corridor.limit || candidate.vertices.contentEquals(standard.vertices)) continue
 
-            val count = facilities.countAlong(candidate)
-            if (count > bestCount || (count == bestCount && best != null && candidate.distanceMeters < best.distanceMeters)) {
+            val candidateFacilities = facilities.facilityIdsAlong(candidate)
+            val count = candidateFacilities.size
+            if (count <= standardCount) continue
+            if (best == null || count > bestFacilities.size ||
+                (count == bestFacilities.size && candidate.distanceMeters < best.distanceMeters)
+            ) {
                 best = candidate
-                bestCount = count
+                bestFacilities = candidateFacilities
             }
         }
-        return best?.toPath(bestCount)
+        return best?.toPath(bestFacilities)
     }
 
     private fun search(
@@ -156,10 +161,10 @@ class RouteRouter private constructor(
         return Walk(reversed.asReversed().toIntArray(), length)
     }
 
-    private fun Walk.toPath(count: Int): RoutePath = RoutePath(
+    private fun Walk.toPath(facilities: Set<String>): RoutePath = RoutePath(
         points = vertices.map { RoutePoint(latitudes[it] / COORD_PRECISION, longitudes[it] / COORD_PRECISION) },
         distanceMeters = distanceMeters,
-        facilityCount = count,
+        facilityIds = facilities,
     )
 
     private fun snap(point: RoutePoint): Snap? {
@@ -207,7 +212,7 @@ class RouteRouter private constructor(
                 val y = north(facility.latitude)
                 if (corridor.contains(x, y) && identifiers.add(facility.id)) {
                     grid.add(x, y, points.size)
-                    points.add(FacilityPoint(x, y))
+                    points.add(FacilityPoint(facility.id, x, y))
                 }
             }
         }
@@ -220,19 +225,19 @@ class RouteRouter private constructor(
             return count
         }
 
-        fun countAlong(walk: Walk): Int {
+        fun facilityIdsAlong(walk: Walk): Set<String> {
             val counted = BooleanArray(points.size)
-            var count = 0
+            val ids = mutableSetOf<String>()
             for (i in 1 until walk.vertices.size) {
                 forEachNear(walk.vertices[i - 1], walk.vertices[i]) { index ->
                     if (!counted[index]) {
                         counted[index] = true
-                        count++
+                        ids.add(points[index].id)
                     }
                     true
                 }
             }
-            return count
+            return ids
         }
 
         private fun forEachNear(first: Int, second: Int, visitor: (Int) -> Boolean) {
@@ -298,7 +303,7 @@ class RouteRouter private constructor(
     private data class Visit(val vertex: Int, val cost: Double, val estimate: Double)
     private data class Walk(val vertices: IntArray, val distanceMeters: Double)
     private data class Snap(val vertex: Int, val offsetMeters: Double)
-    private data class FacilityPoint(val east: Double, val north: Double)
+    private data class FacilityPoint(val id: String, val east: Double, val north: Double)
 
     companion object {
         const val ASSET_NAME = "routing_seoul.bin.gzip"

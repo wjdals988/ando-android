@@ -69,6 +69,7 @@ class RouteRouterTest {
             facility("edge-middle", 72, -24),
         )))
         assertEquals(2, result.standard.facilityCount)
+        assertEquals(setOf("one-light", "edge-middle"), result.standard.facilityIds)
         assertNull(result.alternative)
         assertEquals(5, result.standard.durationMinutes)
     }

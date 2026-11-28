@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
@@ -17,13 +19,21 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.lifecycleScope
 import com.wjdals988.saferoot.routing.RoutePoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -36,103 +46,176 @@ import kotlin.coroutines.resumeWithException
 
 class MainActivity : ComponentActivity() {
     private val model: ExploreModel by viewModels()
-    private lateinit var mapView: MapView
+    private var surface by mutableStateOf<MapSurface?>(null)
     private var pendingLocation: LocationAction? = null
     private var locationJob: Job? = null
-    private lateinit var safetyMap: SafetyMap
+    private var usingNaver = false
+    private val locationPreferences by lazy { getSharedPreferences("location_prompt", MODE_PRIVATE) }
 
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val action = pendingLocation ?: return@registerForActivityResult
         pendingLocation = null
-        if (hasLocationPermission()) locate(action) else {
-            model.message = "위치 권한을 허용하면 내 위치를 사용할 수 있어요. 경로는 지도에서 출발지를 골라도 됩니다."
+        if (hasLocationPermission()) {
+            locate(action)
+        } else {
+            if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
+            else model.message = "위치 권한을 허용하거나 지도에서 위치를 선택해 주세요."
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         pendingLocation = savedInstanceState?.getString("locationAction")?.let(LocationAction::valueOf)
-        MapLibre.getInstance(this)
-        mapView = MapView(this, MapLibreMapOptions.createFromAttributes(this).textureMode(true))
-        mapView.onCreate(savedInstanceState)
-        safetyMap = SafetyMap(
-            mapView, restoreCamera = savedInstanceState != null,
-            restoredRequest = savedInstanceState?.getLong("appliedMapCamera")?.takeUnless { it == 0L },
-        )
+        val clientId = BuildConfig.NAVER_MAP_CLIENT_ID
+        usingNaver = clientId.isNotBlank() && savedInstanceState?.getBoolean("naverFallback") != true
+        val wasNaver = savedInstanceState?.getBoolean("naverActive")
+        val nativeState = savedInstanceState?.takeIf { wasNaver == usingNaver }
+        val restoredRequest = nativeState?.getLong("appliedMapCamera")?.takeUnless { it == 0L }
+        surface = if (usingNaver) {
+            createNaverSurface(this, clientId, nativeState, restoredRequest, ::fallBackFromNaver)
+                ?: createOpenMap(null, null).also { usingNaver = false }
+        } else {
+            createOpenMap(nativeState, restoredRequest)
+        }
         setContent {
             GilgyeotTheme {
-                ExploreScreen(
-                    model = model,
-                    map = safetyMap,
-                    locate = ::requestLocation,
-                    dial = ::openDialer,
-                    openLink = ::openLink,
-                )
+                surface?.let { map ->
+                    key(map) {
+                        ExploreScreen(
+                            model = model, map = map,
+                            locate = ::requestLocation, dial = ::openDialer, openLink = ::openLink,
+                        )
+                    }
+                }
             }
         }
     }
 
+    private fun createOpenMap(savedState: Bundle?, restoredRequest: Long?): MapSurface {
+        MapLibre.getInstance(this)
+        val view = MapView(
+            this,
+            MapLibreMapOptions.createFromAttributes(this).textureMode(true)
+                .localIdeographFontFamily("sans-serif"),
+        )
+        view.onCreate(savedState)
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+        return SafetyMap(view, savedState != null, restoredRequest, dark)
+    }
+
+    private fun fallBackFromNaver() {
+        if (!usingNaver || isFinishing || isDestroyed) return
+        usingNaver = false
+        val previous = surface ?: return
+        val started = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        val resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (resumed) previous.onPause()
+        if (started) previous.onStop()
+        val replacement = createOpenMap(null, null)
+        model.restoreViewport(model.viewport)
+        surface = replacement
+        previous.destroy()
+        if (started) replacement.onStart()
+        if (resumed) replacement.onResume()
+    }
+
     override fun onStart() {
         super.onStart()
-        mapView.onStart()
+        surface?.onStart()
     }
 
     override fun onResume() {
         super.onResume()
-        mapView.onResume()
+        surface?.onResume()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        if (pendingLocation != null || model.locationBusy) return
+        when {
+            model.initialLocation == InitialLocation.WAITING -> requestLocation(LocationAction.INITIAL)
+            model.initialLocation == InitialLocation.DENIED && hasLocationPermission() ->
+                locate(LocationAction.INITIAL)
+        }
     }
 
     override fun onPause() {
-        mapView.onPause()
+        surface?.onPause()
         super.onPause()
     }
 
     override fun onStop() {
         locationJob?.cancel()
-        mapView.onStop()
+        surface?.onStop()
         super.onStop()
     }
 
     override fun onDestroy() {
-        safetyMap.destroy()
-        mapView.onDestroy()
+        surface?.destroy()
+        surface = null
         super.onDestroy()
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
-        mapView.onLowMemory()
+        surface?.onLowMemory()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        mapView.onSaveInstanceState(outState)
+        surface?.onSaveInstanceState(outState)
         outState.putString("locationAction", pendingLocation?.name)
-        safetyMap.appliedCameraRequest?.let { outState.putLong("appliedMapCamera", it) }
+        outState.putBoolean("naverActive", usingNaver)
+        outState.putBoolean("naverFallback", BuildConfig.NAVER_MAP_CLIENT_ID.isNotBlank() && !usingNaver)
+        surface?.appliedCameraRequest?.let { outState.putLong("appliedMapCamera", it) }
     }
 
     private fun requestLocation(action: LocationAction) {
         if (model.locationBusy || pendingLocation != null) return
-        if (hasLocationPermission()) locate(action) else {
-            pendingLocation = action
-            askPermission.launch(arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-            ))
+        if (hasLocationPermission()) {
+            locate(action)
+            return
         }
+        val prompted = locationPreferences.getBoolean("asked", false)
+        if (action == LocationAction.INITIAL && prompted) {
+            model.initialLocation = InitialLocation.DENIED
+            return
+        }
+        if (action != LocationAction.INITIAL && prompted &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) &&
+            !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+        ) {
+            launchExternal(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
+                "Android 설정에서 길곁의 위치 권한을 확인해 주세요.",
+            )
+            return
+        }
+        locationPreferences.edit().putBoolean("asked", true).apply()
+        if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.PERMISSION
+        pendingLocation = action
+        askPermission.launch(arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ))
     }
 
     private fun locate(action: LocationAction) {
+        model.locationBusy = true
+        if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.FIXING
         locationJob = lifecycleScope.launch {
-            model.locationBusy = true
             try {
-                val location = withTimeoutOrNull(10_000) { currentLocation() }
+                val location = withTimeoutOrNull(9_500) {
+                    currentLocation(quick = action == LocationAction.INITIAL || action == LocationAction.CENTER)
+                }
                 if (location == null) {
-                    model.message = "현재 위치를 가져오지 못했어요. 위치 설정을 확인하거나 지도에서 위치를 골라 주세요."
+                    if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.UNAVAILABLE
+                    else model.message = "현재 위치를 찾지 못했어요. 위치 설정을 확인하거나 지도에서 골라 주세요."
                     return@launch
                 }
                 val point = RoutePoint(location.latitude, location.longitude)
@@ -140,28 +223,59 @@ class MainActivity : ComponentActivity() {
                 model.onLocation(point, action, approximate)
                 if (action == LocationAction.SHARE) shareLocation(point, approximate)
             } catch (_: SecurityException) {
-                model.message = "Android 설정에서 길곁의 위치 권한을 확인해 주세요."
+                if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
+                else model.message = "Android 설정에서 길곁의 위치 권한을 확인해 주세요."
             } finally {
+                if (action == LocationAction.INITIAL && model.initialLocation == InitialLocation.FIXING) {
+                    model.initialLocation = InitialLocation.WAITING
+                }
                 model.locationBusy = false
             }
         }
     }
 
-    private suspend fun currentLocation(): Location? = coroutineScope {
+    private suspend fun currentLocation(quick: Boolean): Location? {
         val manager = getSystemService(LocationManager::class.java)
         val enabled = manager.getProviders(true)
-        val canUseGps = hasFineLocation() && LocationManager.GPS_PROVIDER in enabled
-        val network = if (LocationManager.NETWORK_PROVIDER in enabled) async {
-            withTimeoutOrNull(8_000) { providerLocation(manager, LocationManager.NETWORK_PROVIDER) }
+        val fusedProvider = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            LocationManager.FUSED_PROVIDER.takeIf { it in enabled }
         } else null
-        val gps = if (canUseGps) {
-            withTimeoutOrNull(if (network == null) 9_000 else 6_500) {
-                providerLocation(manager, LocationManager.GPS_PROVIDER)
+        val providers = listOfNotNull(
+            LocationManager.GPS_PROVIDER.takeIf { hasFineLocation() && it in enabled },
+            LocationManager.NETWORK_PROVIDER.takeIf { it in enabled },
+            fusedProvider,
+        )
+        val cached = providers.mapNotNull { lastLocation(manager, it) }.minByOrNull {
+            if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE
+        }
+        if (cached != null && (quick || !hasFineLocation() || cached.accuracy <= 100f)) return cached
+        if (providers.isEmpty()) return cached
+        if (quick || providers.size == 1) {
+            return channelFlow {
+                for (provider in providers) launch {
+                    withTimeoutOrNull(8_500) { providerLocation(manager, provider) }?.let { send(it) }
+                }
+            }.firstOrNull() ?: cached
+        }
+        return coroutineScope {
+            val network = providers.filter { it != LocationManager.GPS_PROVIDER }.map { provider ->
+                async { withTimeoutOrNull(7_900) { providerLocation(manager, provider) } }
             }
-        } else null
-        val location = gps ?: network?.await()
-        network?.cancel()
-        location
+            val gps = if (LocationManager.GPS_PROVIDER in providers) {
+                withTimeoutOrNull(6_500) { providerLocation(manager, LocationManager.GPS_PROVIDER) }
+            } else null
+            val result = gps ?: network.awaitAll().filterNotNull().minByOrNull { it.accuracy } ?: cached
+            network.forEach { it.cancel() }
+            result
+        }
+    }
+
+    private fun lastLocation(manager: LocationManager, provider: String): Location? = try {
+        manager.getLastKnownLocation(provider)?.takeIf {
+            SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0..30_000_000_000L
+        }
+    } catch (_: SecurityException) {
+        null
     }
 
     private suspend fun providerLocation(manager: LocationManager, provider: String): Location? =

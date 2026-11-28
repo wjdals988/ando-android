@@ -30,7 +30,11 @@ internal val NavySurface = Color(0xFF1B2B45)
 internal val Ink = Color(0xFF17243B)
 internal val Paper = Color(0xFFF7F9FC)
 internal val Mint = Color(0xFFB6F0E1)
-internal val Teal = Color(0xFF0A685E)
+internal val Teal = Color(0xFF006353)
+internal val MapDayPaper = Color(0xFFE9EEE8)
+internal val MapNightPaper = Color(0xFF1B293B)
+internal val StandardRouteOnPaper = Color(0xFF2158A8)
+internal val AlternateRouteOnPaper = Color(0xFF086D5F)
 internal val Amber = Color(0xFFFFD18B)
 internal val QuietLight = Color(0xFFC4D0E3)
 internal val Emergency = Color(0xFF9E332B)
@@ -135,6 +139,49 @@ internal fun facilityBitmap(type: FacilityType, pixels: Int): Bitmap {
     canvas.translate(7f, 6f)
     canvas.scale(22f / 24, 22f / 24)
     drawGlyph(canvas, type.glyph, Navy.toArgb())
+    return bitmap
+}
+
+internal enum class PositionMarker { CURRENT, START, DESTINATION, FOCUS }
+
+internal fun positionMarkerBitmap(marker: PositionMarker, pixels: Int): Bitmap {
+    val bitmap = Bitmap.createBitmap(pixels, pixels, Bitmap.Config.ARGB_8888)
+    bitmap.density = (pixels * 160f / 28f).toInt()
+    val canvas = Canvas(bitmap)
+    canvas.scale(pixels / 28f, pixels / 28f)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    when (marker) {
+        PositionMarker.CURRENT -> {
+            paint.color = StandardRouteOnPaper.toArgb()
+            paint.alpha = 62
+            canvas.drawCircle(14f, 14f, 13f, paint)
+            paint.color = Paper.toArgb()
+            canvas.drawCircle(14f, 14f, 8.5f, paint)
+            paint.color = StandardRouteOnPaper.toArgb()
+            canvas.drawCircle(14f, 14f, 6.5f, paint)
+        }
+        PositionMarker.START, PositionMarker.DESTINATION -> {
+            paint.color = Paper.toArgb()
+            canvas.drawCircle(14f, 14f, 13f, paint)
+            paint.color = (if (marker == PositionMarker.START) StandardRouteOnPaper else Emergency).toArgb()
+            canvas.drawCircle(14f, 14f, 11.3f, paint)
+            paint.color = Paper.toArgb()
+            paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 12f
+            canvas.drawText(if (marker == PositionMarker.START) "출" else "도",
+                14f, 14f - (paint.ascent() + paint.descent()) / 2, paint)
+        }
+        PositionMarker.FOCUS -> {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 4f
+            paint.color = Paper.toArgb()
+            canvas.drawCircle(14f, 14f, 11f, paint)
+            paint.strokeWidth = 2f
+            paint.color = Teal.toArgb()
+            canvas.drawCircle(14f, 14f, 11f, paint)
+        }
+    }
     return bitmap
 }
 
