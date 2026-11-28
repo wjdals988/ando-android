@@ -12,7 +12,7 @@
 
 ## 네이버 지도 연결
 
-NAVER Cloud Platform의 Maps에서 Mobile Dynamic Map 애플리케이션을 만들고 Android 패키지 이름 `com.wjdals988.saferoot`를 등록한다. Android SDK용 Client ID를 빌드 환경의 `NAVER_MAP_CLIENT_ID`로 설정한다. 플랫폼의 API Secret은 앱에서 사용하지 않는다. Client ID 설정이 비어 있으면 OpenFreeMap 지도로 빌드된다. 실기기에서 지도 인증 및 타일 표시를 확인한다. [네이버 지도 Android SDK](https://navermaps.github.io/android-map-sdk/guide-en/1.html)
+NAVER Cloud Platform의 Maps에서 Mobile Dynamic Map 애플리케이션을 만들고 Android 패키지 이름 `com.wjdals988.saferoot`를 등록한다. Android SDK용 Client ID를 빌드 환경의 `NAVER_MAP_CLIENT_ID`로 설정한다. 플랫폼의 API Secret은 앱에서 사용하지 않는다. Client ID 설정이 비어 있으면 OpenFreeMap 지도로 빌드된다. 네이버 지도 빌드의 결과는 `app/build/naver/outputs/`에 생성된다. 실기기에서 지도 인증 및 타일 표시를 확인한다. [네이버 지도 Android SDK](https://navermaps.github.io/android-map-sdk/guide-en/1.html)
 
 ## 업로드 키로 서명
 

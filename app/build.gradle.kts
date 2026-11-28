@@ -14,6 +14,9 @@ require(naverMapClientId.matches(Regex("[A-Za-z0-9_-]{0,128}"))) {
 }
 
 val useNaverMap = naverMapClientId.isNotBlank()
+if (useNaverMap) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/naver"))
+}
 
 android {
     sourceSets.named("main") {
