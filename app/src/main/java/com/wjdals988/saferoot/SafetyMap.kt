@@ -453,21 +453,21 @@ internal class SafetyMap(
         val foreground = when (place.type) {
             NamedPlaceType.STATION -> if (dark) "#C9DAFF" else "#234E7A"
             NamedPlaceType.PARK -> if (dark) "#CDE6BF" else "#375D46"
-            NamedPlaceType.CAFE, NamedPlaceType.RESTAURANT -> if (dark) "#F0D8BD" else "#715137"
-            else -> if (dark) "#E6EDF8" else "#3D4B57"
+            NamedPlaceType.CAFE, NamedPlaceType.RESTAURANT -> if (dark) "#F0D8BD" else "#5B3D27"
+            else -> if (dark) "#E6EDF8" else "#263746"
         }.let(AndroidColor::parseColor)
         val outline = if (dark) Navy.toArgb() else AndroidColor.rgb(244, 244, 238)
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = (if (important) 13.0f else 11.5f) * density
+            textSize = (if (important) 14.5f else 13f) * density
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
         val name = TextUtils.ellipsize(place.name, paint, 164f * density, TextUtils.TruncateAt.END).toString()
         val x = 13 * density
-        val middle = 10.5f * density
+        val middle = 12 * density
         val baseline = middle - (paint.ascent() + paint.descent()) / 2
         val bitmap = Bitmap.createBitmap(
             (x + paint.measureText(name) + 4 * density).roundToInt().coerceAtLeast(1),
-            (21 * density).roundToInt().coerceAtLeast(1),
+            (24 * density).roundToInt().coerceAtLeast(1),
             Bitmap.Config.ARGB_8888,
         )
         bitmap.density = (density * 160).roundToInt()
