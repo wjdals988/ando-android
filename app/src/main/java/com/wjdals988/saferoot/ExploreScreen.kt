@@ -857,6 +857,7 @@ private fun FacilitySheet(facility: Facility, onRoute: () -> Unit) {
 private fun SearchSheet(model: ExploreModel) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
+    val center = model.viewport?.center ?: CITY_CENTER
     LaunchedEffect(focus) { focus.requestFocus() }
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
         SheetHeading(model.searchEndpoint?.let { "${it.title} 검색" } ?: "장소 검색")
@@ -899,7 +900,10 @@ private fun SearchSheet(model: ExploreModel) {
                 place.facility?.id ?: "${place.name}/${place.point.latitude}/${place.point.longitude}"
             }) { place ->
                 val type = place.facility?.type
-                PlaceRow(place.name, place.subtitle.ifBlank { type?.label.orEmpty() },
+                val label = place.subtitle.ifBlank { type?.label.orEmpty() }
+                val distance = "지도 중심에서 ${distanceLabel(distanceMeters(center, place.point).toDouble())}"
+                val subtitle = if (label.isBlank()) distance else "$label / $distance"
+                PlaceRow(place.name, subtitle,
                     type?.glyph ?: Glyph.Pin, type?.tint ?: Mint) {
                     model.chooseSearch(place)
                 }

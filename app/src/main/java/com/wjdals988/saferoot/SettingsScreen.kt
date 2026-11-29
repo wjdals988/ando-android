@@ -25,6 +25,7 @@ internal enum class SettingsPage(val title: String) {
 private data class ReleaseNotes(val version: String, val changes: List<String>)
 
 private val releaseHistory = listOf(
+    ReleaseNotes("1.4.1", listOf("이름이 같은 가게를 구분할 수 있도록 검색 결과에 지도 중심에서의 거리를 표시해요.")),
     ReleaseNotes("1.4.0", listOf(
         "앱을 처음 열 때 안도 시작 화면을 표시해요.",
         "밝은 지도로 시작하고 서울의 가게, 역, 건물 이름을 지도와 검색에서 확인할 수 있어요.",
