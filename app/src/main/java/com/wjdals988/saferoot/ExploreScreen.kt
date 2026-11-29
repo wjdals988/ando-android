@@ -301,14 +301,16 @@ private fun MapPane(
         CustomAccessibilityAction("지도 서쪽으로 이동") { model.nudgeMap(0.0, -0.25) },
         CustomAccessibilityAction("지도 동쪽으로 이동") { model.nudgeMap(0.0, 0.25) },
     )
-    Box(modifier.background(if (nightMap) MapNightPaper else MapDayPaper)) {
+    BoxWithConstraints(modifier.background(if (nightMap) MapNightPaper else MapDayPaper)) {
+        val largerText = LocalDensity.current.fontScale > 1.5f
+        val compactControls = largerText || maxHeight < 245.dp
         key(map) {
             AndroidView(
                 factory = { map.view }, modifier = Modifier.fillMaxSize(),
                 update = { map.setPaneVisible(visible) },
             )
         }
-        if (!visible) return@Box
+        if (!visible) return@BoxWithConstraints
         Box(
             Modifier.matchParentSize()
                 .semantics {
@@ -336,7 +338,6 @@ private fun MapPane(
             if (showSearch) MapSearchActions(model)
             Column(Modifier.padding(end = 56.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val initial = model.initialLocation
-                val largerText = LocalDensity.current.fontScale > 1.5f
                 val locationMessage = showSearch && initial in setOf(
                     InitialLocation.PERMISSION, InitialLocation.FIXING, InitialLocation.DENIED, InitialLocation.UNAVAILABLE,
                 )
@@ -369,31 +370,14 @@ private fun MapPane(
             }
         }
 
-        Column(
-            Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MapButton(
-                if (model.positionIsApproximate) "대략적인 내 위치로 이동" else "내 위치로 이동",
-                Glyph.Location, enabled = !model.locationBusy,
-            ) { locate(LocationAction.CENTER) }
-            Surface(
-                shape = RoundedCornerShape(16.dp), color = colors.surface,
-                border = BorderStroke(1.dp, colors.outlineVariant),
-            ) {
-                Column {
-                    GlyphButton("지도 확대", Glyph.Plus, colors.onSurface) {
-                        model.cancelInitialCentering()
-                        map.zoomBy(1.0)
-                    }
-                    HorizontalDivider(Modifier.width(48.dp), color = colors.outlineVariant)
-                    GlyphButton("지도 축소", Glyph.Minus, colors.onSurface) {
-                        model.cancelInitialCentering()
-                        map.zoomBy(-1.0)
-                    }
-                }
-            }
-        }
+        MapControls(
+            model = model, map = map, locate = locate, compact = compactControls,
+            modifier = if (compactControls) {
+                Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (model.picking == null) 47.dp else 96.dp)
+            } else {
+                Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)
+            },
+        )
         map.attribution?.let { attribution ->
             Text(
                 if (basemap == BasemapState.UNAVAILABLE) "© OpenStreetMap" else attribution,
@@ -568,6 +552,64 @@ private fun MapMessage(label: String, action: String? = null, onAction: () -> Un
 }
 
 @Composable
+private fun MapControls(
+    model: ExploreModel,
+    map: MapSurface,
+    locate: (LocationAction) -> Unit,
+    compact: Boolean,
+    modifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val center: @Composable () -> Unit = {
+        MapButton(
+            if (model.positionIsApproximate) "대략적인 내 위치로 이동" else "내 위치로 이동",
+            Glyph.Location, enabled = !model.locationBusy,
+        ) { locate(LocationAction.CENTER) }
+    }
+    val zoomIn: @Composable () -> Unit = {
+        GlyphButton("지도 확대", Glyph.Plus, colors.onSurface) {
+            model.cancelInitialCentering()
+            map.zoomBy(1.0)
+        }
+    }
+    val zoomOut: @Composable () -> Unit = {
+        GlyphButton("지도 축소", Glyph.Minus, colors.onSurface) {
+            model.cancelInitialCentering()
+            map.zoomBy(-1.0)
+        }
+    }
+    val zoom: @Composable () -> Unit = {
+        Surface(shape = RoundedCornerShape(16.dp), color = colors.surface,
+            border = BorderStroke(1.dp, colors.outlineVariant)) {
+            if (compact) {
+                Row {
+                    zoomIn()
+                    VerticalDivider(Modifier.height(48.dp), color = colors.outlineVariant)
+                    zoomOut()
+                }
+            } else {
+                Column {
+                    zoomIn()
+                    HorizontalDivider(Modifier.width(48.dp), color = colors.outlineVariant)
+                    zoomOut()
+                }
+            }
+        }
+    }
+    if (compact) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            center()
+            zoom()
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            center()
+            zoom()
+        }
+    }
+}
+
+@Composable
 private fun MapButton(label: String, glyph: Glyph, enabled: Boolean = true, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = CircleShape, color = colors.surface, border = BorderStroke(1.dp, colors.outlineVariant)) {
@@ -620,7 +662,7 @@ private fun ActionDock(
                                 val summary = when {
                                     outside -> "서울 지원 지역 안내"
                                     nearbyCount != null -> "1.5 km 이내 ${numberLabel(nearbyCount)}곳"
-                                    else -> "지도 중심 1.5 km 이내"
+                                    else -> "반경 1.5 km"
                                 }
                                 Text(summary, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                             }
