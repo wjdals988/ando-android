@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wjdals988.saferoot.data.FacilityType
 
-internal val Navy = Color(0xFF101D33)
+internal val Navy = Color(0xFF101D36)
 internal val NavySurface = Color(0xFF1B2B45)
 internal val Ink = Color(0xFF17243B)
 internal val Paper = Color(0xFFF7F9FC)
@@ -39,10 +39,13 @@ internal val Amber = Color(0xFFFFD18B)
 internal val QuietLight = Color(0xFFC4D0E3)
 internal val Emergency = Color(0xFF9E332B)
 internal val StandardRoute = Color(0xFF85C4FF)
+internal val BrandLight = Color(0xFFA7BAFF)
+private val BrandInk = Color(0xFF344AA5)
+private val BrandWash = Color(0xFFE1E7FF)
 
 internal enum class Glyph {
-    Brand, Search, Location, Layers, Route, Share, Phone, Close, Arrow, Plus, Minus,
-    Camera, Light, Police, Bell, SafePlace, Info, Pin, Check, Back,
+    Search, Location, Layers, Route, Share, Phone, Close, Arrow, Plus, Minus,
+    Camera, Light, Police, Bell, SafePlace, Info, Pin, Check, Back, Map, More, History,
 }
 
 internal val FacilityType.tint: Color
@@ -64,10 +67,12 @@ internal val FacilityType.glyph: Glyph
     }
 
 @Composable
-internal fun GilgyeotTheme(content: @Composable () -> Unit) {
+internal fun BamgilTheme(content: @Composable () -> Unit) {
     val colors = if (isSystemInDarkTheme()) darkColorScheme(
-        primary = Mint,
+        primary = BrandLight,
         onPrimary = Navy,
+        primaryContainer = Color(0xFF304477),
+        onPrimaryContainer = Paper,
         surface = Navy,
         surfaceVariant = NavySurface,
         onSurface = Paper,
@@ -76,8 +81,10 @@ internal fun GilgyeotTheme(content: @Composable () -> Unit) {
         outlineVariant = Color(0xFF384963),
         error = Color(0xFFFFB4A9),
     ) else lightColorScheme(
-        primary = Teal,
+        primary = BrandInk,
         onPrimary = Color.White,
+        primaryContainer = BrandWash,
+        onPrimaryContainer = BrandInk,
         surface = Paper,
         surfaceVariant = Color(0xFFE9EFF6),
         onSurface = Ink,
@@ -89,7 +96,7 @@ internal fun GilgyeotTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = colors,
         typography = Typography(
-            headlineSmall = type(26, 34, FontWeight.Bold),
+            headlineSmall = type(27, 34, FontWeight.Bold),
             titleLarge = type(21, 29, FontWeight.Bold),
             titleMedium = type(17, 24, FontWeight.SemiBold),
             bodyLarge = type(16, 24),
@@ -229,20 +236,21 @@ private fun drawGlyph(canvas: Canvas, glyph: Glyph, argb: Int) {
         canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint)
 
     when (glyph) {
-        Glyph.Brand -> {
-            paint.strokeWidth = 2.1f
-            val bend = Path().apply {
-                moveTo(4f, 20f)
-                lineTo(8f, 16f)
-                quadTo(10f, 14f, 10f, 11f)
-                lineTo(10f, 8f)
-                quadTo(10f, 3f, 15f, 3f)
-            }
-            canvas.drawPath(bend, paint)
-            line(9f, 22f, 15f, 16f, 17f, 13f, 17f, 11f)
+        Glyph.Map -> {
+            line(3f, 5f, 9f, 3f, 15f, 5f, 21f, 3f, 21f, 19f, 15f, 21f, 9f, 19f, 3f, 21f, 3f, 5f)
+            line(9f, 3f, 9f, 19f)
+            line(15f, 5f, 15f, 21f)
+        }
+        Glyph.More -> {
             paint.style = Paint.Style.FILL
-            paint.color = Amber.toArgb()
-            circle(20f, 6f, 2.8f)
+            circle(5f, 12f, 1.65f)
+            circle(12f, 12f, 1.65f)
+            circle(19f, 12f, 1.65f)
+        }
+        Glyph.History -> {
+            canvas.drawArc(4f, 4f, 20f, 20f, -145f, 305f, false, paint)
+            line(3.5f, 4f, 3.5f, 9f, 8.5f, 9f)
+            line(12f, 7.5f, 12f, 12f, 15f, 13.5f)
         }
         Glyph.Search -> {
             circle(10.3f, 10.3f, 5.8f)

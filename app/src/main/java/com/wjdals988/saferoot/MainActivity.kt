@@ -20,9 +20,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.Lifecycle
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -49,7 +49,8 @@ class MainActivity : ComponentActivity() {
     private var surface by mutableStateOf<MapSurface?>(null)
     private var pendingLocation: LocationAction? = null
     private var locationJob: Job? = null
-    private var usingNaver = false
+    private var usingNaver by mutableStateOf(false)
+    private var naverFailure by mutableStateOf<NaverMapFailure?>(null)
     private val locationPreferences by lazy { getSharedPreferences("location_prompt", MODE_PRIVATE) }
 
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -66,30 +67,36 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(Navy.toArgb()),
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         pendingLocation = savedInstanceState?.getString("locationAction")?.let(LocationAction::valueOf)
         val clientId = BuildConfig.NAVER_MAP_CLIENT_ID
-        usingNaver = clientId.isNotBlank() && savedInstanceState?.getBoolean("naverFallback") != true
+        if (clientId.isNotBlank() && savedInstanceState?.getInt("naverBuild") == BuildConfig.VERSION_CODE) {
+            val previousFailure = savedInstanceState.getString("naverFailure")
+            naverFailure = NaverMapFailure.entries.firstOrNull { it.name == previousFailure }
+        }
+        usingNaver = clientId.isNotBlank() && naverFailure == null
         val wasNaver = savedInstanceState?.getBoolean("naverActive")
         val nativeState = savedInstanceState?.takeIf { wasNaver == usingNaver }
         val restoredRequest = nativeState?.getLong("appliedMapCamera")?.takeUnless { it == 0L }
         surface = if (usingNaver) {
             createNaverSurface(this, clientId, nativeState, restoredRequest, ::fallBackFromNaver)
-                ?: createOpenMap(null, null).also { usingNaver = false }
+                ?: createOpenMap(null, null).also {
+                    usingNaver = false
+                    naverFailure = NaverMapFailure.SDK_INITIALIZATION
+                }
         } else {
             createOpenMap(nativeState, restoredRequest)
         }
         setContent {
-            GilgyeotTheme {
+            BamgilTheme {
                 surface?.let { map ->
-                    key(map) {
-                        ExploreScreen(
-                            model = model, map = map,
-                            locate = ::requestLocation, dial = ::openDialer, openLink = ::openLink,
-                        )
-                    }
+                    ExploreScreen(
+                        model = model, map = map,
+                        locate = ::requestLocation, dial = ::openDialer, openLink = ::openLink,
+                        naverEnabled = usingNaver, naverFailure = naverFailure,
+                    )
                 }
             }
         }
@@ -108,9 +115,10 @@ class MainActivity : ComponentActivity() {
         return SafetyMap(view, savedState != null, restoredRequest, dark)
     }
 
-    private fun fallBackFromNaver() {
+    private fun fallBackFromNaver(reason: NaverMapFailure) {
         if (!usingNaver || isFinishing || isDestroyed) return
         usingNaver = false
+        naverFailure = reason
         val previous = surface ?: return
         val started = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         val resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -171,7 +179,8 @@ class MainActivity : ComponentActivity() {
         surface?.onSaveInstanceState(outState)
         outState.putString("locationAction", pendingLocation?.name)
         outState.putBoolean("naverActive", usingNaver)
-        outState.putBoolean("naverFallback", BuildConfig.NAVER_MAP_CLIENT_ID.isNotBlank() && !usingNaver)
+        outState.putInt("naverBuild", BuildConfig.VERSION_CODE)
+        outState.putString("naverFailure", naverFailure?.name)
         surface?.appliedCameraRequest?.let { outState.putLong("appliedMapCamera", it) }
     }
 
@@ -192,7 +201,7 @@ class MainActivity : ComponentActivity() {
         ) {
             launchExternal(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
-                "Android 설정에서 길곁의 위치 권한을 확인해 주세요.",
+                "Android 설정에서 밤길의 위치 권한을 확인해 주세요.",
             )
             return
         }
@@ -224,7 +233,7 @@ class MainActivity : ComponentActivity() {
                 if (action == LocationAction.SHARE) shareLocation(point, approximate)
             } catch (_: SecurityException) {
                 if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
-                else model.message = "Android 설정에서 길곁의 위치 권한을 확인해 주세요."
+                else model.message = "Android 설정에서 밤길의 위치 권한을 확인해 주세요."
             } finally {
                 if (action == LocationAction.INITIAL && model.initialLocation == InitialLocation.FIXING) {
                     model.initialLocation = InitialLocation.WAITING
@@ -310,7 +319,7 @@ class MainActivity : ComponentActivity() {
         val lon = String.format(Locale.US, "%.${digits}f", point.longitude)
         val label = if (approximate) "대략적인 현재 위치" else "현재 위치"
         val zoom = if (approximate) 13 else 17
-        val content = "길곁에서 공유한 ${label}입니다.\nhttps://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=$zoom/$lat/$lon"
+        val content = "밤길에서 공유한 ${label}입니다.\nhttps://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=$zoom/$lat/$lon"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, content)

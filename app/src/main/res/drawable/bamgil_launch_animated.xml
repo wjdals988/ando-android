@@ -1,0 +1,5 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_bamgil">
+    <target android:name="route" android:animation="@animator/bamgil_route_trace" />
+    <target android:name="lamp" android:animation="@animator/bamgil_lamp_settle" />
+</animated-vector>

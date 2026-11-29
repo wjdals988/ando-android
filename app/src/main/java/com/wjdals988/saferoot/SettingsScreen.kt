@@ -1,0 +1,216 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
+package com.wjdals988.saferoot
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+
+internal enum class SettingsPage(val title: String) {
+    HOME("더보기"), VERSIONS("업데이트 내역"), SOURCES("시설 데이터 출처"), PRIVACY("지도와 개인정보"),
+}
+
+private data class ReleaseNotes(val version: String, val changes: List<String>)
+
+private val releaseHistory = listOf(
+    ReleaseNotes("1.2.0", listOf(
+        "앱 이름과 아이콘을 밤길로 바꾸고, 시작할 때 길과 가로등이 나타나는 애니메이션을 추가했어요.",
+        "지도, 경로, 더보기 탭 사이를 이동해도 지도 위치와 경로 입력을 유지해요.",
+        "앱 버전과 업데이트 내역, 현재 지도 공급자와 연결 상태를 확인할 수 있어요.",
+    )),
+    ReleaseNotes("1.1.2", listOf("내 위치나 지도에 표시할 시설이 바뀔 때 화면이 바로 갱신되도록 고쳤어요.")),
+    ReleaseNotes("1.1.1", listOf("서울 오프라인 지도에 생활도로와 보행로를 추가하고, 시설 묶음에 개수를 표시했어요.")),
+    ReleaseNotes("1.1.0", listOf(
+        "앱을 열면 내 위치를 지도 중심에 표시하고, 주야간 지도를 선택할 수 있게 했어요.",
+        "두 경로의 거리, 시간, 시설 수 차이와 시설 유형별 개수를 보여줘요.",
+    )),
+    ReleaseNotes("1.0.0", listOf("서울 안전시설 지도, 도보 경로 비교, 위치 공유, 112 전화 화면을 처음 제공했어요.")),
+)
+
+@Composable
+internal fun SettingsContent(
+    page: SettingsPage,
+    model: ExploreModel,
+    basemap: BasemapState,
+    naverEnabled: Boolean,
+    naverFailure: NaverMapFailure?,
+    openPage: (SettingsPage) -> Unit,
+    openLink: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val sources = model.repository?.sources.orEmpty()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        key(page) {
+            LazyColumn(
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 17.dp, bottom = 22.dp),
+            ) {
+                when (page) {
+                    SettingsPage.HOME -> {
+                        item {
+                            SettingsHeading("지도")
+                            Text("지도 밝기", style = MaterialTheme.typography.titleMedium)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                for (theme in MapTheme.entries) {
+                                    FilterChip(
+                                        selected = model.mapTheme == theme, onClick = { model.changeMapTheme(theme) },
+                                        label = { Text(theme.label) }, modifier = Modifier.heightIn(min = 48.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = colors.primaryContainer,
+                                            selectedLabelColor = colors.onPrimaryContainer,
+                                        ),
+                                    )
+                                }
+                            }
+                            MapProviderRow(basemap, naverEnabled, naverFailure)
+                            SettingsHeading("앱 정보", Modifier.padding(top = 12.dp))
+                            SettingsRow("앱 버전 ${BuildConfig.VERSION_NAME}", "업데이트 내역", Glyph.History) {
+                                openPage(SettingsPage.VERSIONS)
+                            }
+                            SettingsRow("시설 데이터 출처", "서울 공공데이터와 갱신 기준", Glyph.Layers) {
+                                openPage(SettingsPage.SOURCES)
+                            }
+                            SettingsRow("지도와 개인정보", "지도 출처와 위치 정보 사용 방식", Glyph.Info) {
+                                openPage(SettingsPage.PRIVACY)
+                            }
+                        }
+                    }
+                    SettingsPage.VERSIONS -> {
+                        items(releaseHistory, key = { it.version }) { release ->
+                            val installed = release.version == BuildConfig.VERSION_NAME
+                            Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    Text(release.version, style = MaterialTheme.typography.titleLarge,
+                                        modifier = Modifier.semantics { heading() })
+                                    if (installed) Text("설치된 버전", color = colors.primary,
+                                        style = MaterialTheme.typography.labelLarge)
+                                }
+                                for (change in release.changes) {
+                                    Text(change, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 7.dp))
+                                }
+                            }
+                            HorizontalDivider(color = colors.outlineVariant)
+                        }
+                    }
+                    SettingsPage.SOURCES -> {
+                        item {
+                            Text(
+                                "각 기관의 공개 자료를 사용합니다. 조사 범위와 기준일은 제공 기관마다 다릅니다. 시설의 운영·점등 상태는 현장에서 확인해 주세요.",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            if (sources.isEmpty()) {
+                                Text(
+                                    if (model.datasetError) "시설 자료를 열 수 없어요." else "시설 출처를 불러오는 중…",
+                                    modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                                )
+                                if (model.datasetError) TextButton(onClick = model::loadFacilities) { Text("다시 불러오기") }
+                            }
+                        }
+                        items(sources, key = { it.title }) { source ->
+                            Column(Modifier.fillMaxWidth().padding(top = 15.dp, bottom = 5.dp)) {
+                                SettingsHeading(source.title)
+                                Text(source.coverage, style = MaterialTheme.typography.bodyMedium)
+                                Text("${source.reference} / ${source.license}",
+                                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = { openLink(source.url) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("원본 데이터 보기")
+                                }
+                            }
+                            HorizontalDivider(color = colors.outlineVariant)
+                        }
+                    }
+                    SettingsPage.PRIVACY -> item {
+                        SettingsHeading("지도와 도보망")
+                        Text("도보망과 서울 오프라인 지도는 OpenStreetMap 데이터를 사용합니다. 배경 지도 제공자는 지도에 표기됩니다.",
+                            style = MaterialTheme.typography.bodyLarge)
+                        TextButton(onClick = { openLink("https://www.openstreetmap.org/copyright") },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("OpenStreetMap 저작권 및 ODbL") }
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = colors.outlineVariant)
+                        SettingsHeading("위치 정보 사용")
+                        Text("위치 권한을 허용하면 앱을 열 때 기기에서 현재 위치를 확인합니다. 위치 공유를 누르면 Android 공유 화면이 열립니다. 지도 제공자는 화면에 표시할 영역의 요청을 받습니다.",
+                            style = MaterialTheme.typography.bodyLarge)
+                        TextButton(
+                            onClick = { openLink("https://openfreemap.org/privacy/") },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("OpenFreeMap 개인정보처리방침") }
+                        if (naverEnabled || naverFailure != null) TextButton(
+                            onClick = { openLink("https://www.ncloud.com/policy/infou/infou") },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("네이버 클라우드 개인정보처리방침") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHeading(title: String, modifier: Modifier = Modifier) {
+    Text(title, style = MaterialTheme.typography.titleMedium,
+        modifier = modifier.padding(bottom = 7.dp).semantics { heading() })
+}
+
+@Composable
+private fun SettingsRow(title: String, detail: String, glyph: Glyph, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
+        Row(
+            Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            Box(Modifier.size(35.dp).background(colors.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center) {
+                Mark(glyph, colors.onPrimaryContainer, size = 18.dp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
+            Mark(Glyph.Arrow, colors.onSurfaceVariant, size = 18.dp)
+        }
+    }
+    HorizontalDivider(color = colors.outlineVariant)
+}
+
+@Composable
+private fun MapProviderRow(basemap: BasemapState, naverEnabled: Boolean, failure: NaverMapFailure?) {
+    val colors = MaterialTheme.colorScheme
+    val provider = when {
+        naverEnabled -> if (basemap == BasemapState.ONLINE) "네이버 지도 사용 중" else "네이버 지도 연결 중…"
+        basemap == BasemapState.ONLINE -> "OpenFreeMap 사용 중"
+        basemap == BasemapState.UNAVAILABLE -> "서울 오프라인 지도 사용 중"
+        else -> "OpenFreeMap 연결 중…"
+    }
+    val status = when (failure) {
+        NaverMapFailure.AUTHORIZATION -> "네이버 지도 인증에 실패했어요. Android 패키지 등록을 확인해 주세요."
+        NaverMapFailure.QUOTA_OR_SERVICE -> "네이버 지도 서비스 상태 또는 이용 한도를 확인해 주세요."
+        NaverMapFailure.CLIENT_MISSING -> "네이버 지도 Client ID 설정을 확인해 주세요."
+        NaverMapFailure.AUTH_OTHER -> "네이버 지도 인증 요청을 완료하지 못했어요."
+        NaverMapFailure.INITIAL_LOAD_TIMEOUT -> "네이버 지도를 제시간에 불러오지 못했어요."
+        NaverMapFailure.SDK_INITIALIZATION -> "네이버 지도를 시작하지 못했어요."
+        null -> if (naverEnabled) null else "네이버 지도를 사용하려면 인증 설정이 필요해요."
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 12.dp)) {
+        Text("지도 연결", style = MaterialTheme.typography.titleMedium)
+        Text(provider, color = colors.primary, style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (status != null) Text(status, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(top = 3.dp))
+    }
+    HorizontalDivider(color = colors.outlineVariant)
+}

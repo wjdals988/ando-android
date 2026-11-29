@@ -9,5 +9,5 @@ internal fun createNaverSurface(
     clientId: String,
     savedState: Bundle?,
     restoredRequest: Long?,
-    onProviderUnavailable: () -> Unit,
+    onProviderUnavailable: (NaverMapFailure) -> Unit,
 ): MapSurface? = null

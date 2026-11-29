@@ -10,9 +10,17 @@
 - Play 제출용 AAB는 `app/build/outputs/bundle/release/app-release.aab`에 생성된다.
 - Play 업로드 키가 없으면 로컬 AAB는 서명되지 않은 상태로 생성된다. 키를 서버나 저장소에 커밋하지 않는다.
 
+## 버전과 변경 내역
+
+1.2.0의 Android `versionCode`는 5이다. 새 버전은 `app/build.gradle.kts`에서 사용자용 `versionName`과 증가하는 `versionCode`를 지정하고, `SettingsScreen.kt`의 `releaseHistory`에 실제 변경 내역을 한 항목 추가한다. 더보기의 설치 버전 표시에는 빌드의 `VERSION_NAME`을 사용한다. 앱 이름과 아이콘이 바뀌어도 패키지와 설치본 서명 키를 유지하면 기존 앱에서 업데이트할 수 있다.
+
+GitHub 저장소와 서명된 Release APK가 준비되면 설치 버전보다 큰 릴리스의 표시와 다운로드 링크를 연결한다.
+
 ## 네이버 지도 연결
 
 NAVER Cloud Platform의 Maps에서 Mobile Dynamic Map 애플리케이션을 만들고 Android 패키지 이름 `com.wjdals988.saferoot`를 등록한다. Android SDK용 Client ID를 빌드 환경의 `NAVER_MAP_CLIENT_ID`로 설정한다. 플랫폼의 API Secret은 앱에서 사용하지 않는다. Client ID 설정이 비어 있으면 OpenFreeMap 지도로 빌드된다. 네이버 지도 빌드의 결과는 `app/build/naver/outputs/`에 생성된다. 실기기에서 지도 인증 및 타일 표시를 확인한다. [네이버 지도 Android SDK](https://navermaps.github.io/android-map-sdk/guide-en/1.html)
+
+앱의 더보기에서 현재 지도와 연결 상태를 확인할 수 있다. 인증 오류나 초기 로딩 시간 초과가 발생하면 OpenFreeMap 또는 내장 서울 지도로 전환한다.
 
 ## 업로드 키로 서명
 

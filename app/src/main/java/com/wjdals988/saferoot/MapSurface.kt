@@ -8,6 +8,15 @@ import com.wjdals988.saferoot.routing.RoutePoint
 
 internal enum class BasemapState { LOADING, ONLINE, UNAVAILABLE }
 
+internal enum class NaverMapFailure(val sdkErrorCode: Int? = null) {
+    AUTHORIZATION(401),
+    QUOTA_OR_SERVICE(429),
+    CLIENT_MISSING(800),
+    AUTH_OTHER,
+    INITIAL_LOAD_TIMEOUT,
+    SDK_INITIALIZATION,
+}
+
 internal interface MapSurface {
     val view: View
     val attribution: String?
@@ -32,6 +41,7 @@ internal interface MapSurface {
     fun zoomBy(amount: Double)
     fun retryStyle()
     fun setNightMode(night: Boolean)
+    fun setPaneVisible(visible: Boolean)
     fun onStart()
     fun onResume()
     fun onPause()

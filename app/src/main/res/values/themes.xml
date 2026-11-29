@@ -1,7 +1,9 @@
 <resources>
-    <style name="Theme.Gilgyeot" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#101D33</item>
+    <style name="Theme.Bamgil.Base" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:fontFamily">sans</item>
+    </style>
+    <style name="Theme.Bamgil" parent="Theme.Bamgil.Base">
+        <item name="android:windowBackground">@drawable/bamgil_launch_static</item>
     </style>
 </resources>

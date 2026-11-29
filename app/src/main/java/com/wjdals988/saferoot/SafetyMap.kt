@@ -66,6 +66,7 @@ internal class SafetyMap(
     override var basemapState = BasemapState.LOADING
         private set
     private var handlingFallback = false
+    private var resumed = false
     private var timeout: Runnable? = null
 
     override var onViewport: (Viewport) -> Unit = {}
@@ -94,6 +95,7 @@ internal class SafetyMap(
             if (right - left != oldR - oldL || bottom - top != oldB - oldT) {
                 syncViewport()
                 applyCamera()
+                armLoadTimeout()
             }
         }
         view.getMapAsync { loaded ->
@@ -161,8 +163,9 @@ internal class SafetyMap(
         publish(BasemapState.LOADING)
         timeout?.let(view::removeCallbacks)
         timeout = Runnable {
-            if (requestGeneration == generation && basemapState == BasemapState.LOADING) loadFallback()
-        }.also { view.postDelayed(it, 10_000) }
+            if (requestGeneration == generation && loadingWhileVisible()) loadFallback()
+        }
+        armLoadTimeout()
         val styleName = if (night) "dark" else "liberty"
         current.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/$styleName")) { style ->
             if (generation == requestGeneration) {
@@ -185,9 +188,27 @@ internal class SafetyMap(
         }
     }
 
+    override fun setPaneVisible(visible: Boolean) {
+        val visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        if (view.visibility == visibility) return
+        view.visibility = visibility
+        armLoadTimeout()
+    }
+
     override fun onStart() = view.onStart()
-    override fun onResume() = view.onResume()
-    override fun onPause() = view.onPause()
+
+    override fun onResume() {
+        view.onResume()
+        resumed = true
+        armLoadTimeout()
+    }
+
+    override fun onPause() {
+        resumed = false
+        timeout?.let(view::removeCallbacks)
+        view.onPause()
+    }
+
     override fun onStop() = view.onStop()
     override fun onLowMemory() = view.onLowMemory()
     override fun onSaveInstanceState(outState: Bundle) = view.onSaveInstanceState(outState)
@@ -200,6 +221,15 @@ internal class SafetyMap(
         map = null
         renderScope.cancel()
         view.onDestroy()
+    }
+
+    private fun loadingWhileVisible(): Boolean = resumed && view.visibility == View.VISIBLE &&
+        view.width > 0 && view.height > 0 && basemapState == BasemapState.LOADING
+
+    private fun armLoadTimeout() {
+        val pending = timeout ?: return
+        view.removeCallbacks(pending)
+        if (loadingWhileVisible()) view.postDelayed(pending, 10_000)
     }
 
     private fun loadFallback() {

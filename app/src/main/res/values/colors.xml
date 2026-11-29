@@ -1,3 +1,5 @@
 <resources>
-    <color name="icon_navy">#101D33</color>
+    <color name="bamgil_ink">#101D36</color>
+    <color name="bamgil_route">#A7BAFF</color>
+    <color name="bamgil_lamp">#FFD189</color>
 </resources>

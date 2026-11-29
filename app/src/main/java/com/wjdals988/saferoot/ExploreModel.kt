@@ -50,7 +50,11 @@ internal data class CameraRequest(
     val id: Long = System.nanoTime(),
 )
 
-internal enum class Panel { NEARBY, DETAIL, SEARCH, PLAN, RESULTS, HELP, ABOUT, FILTERS }
+internal enum class MainTab(val title: String, val glyph: Glyph) {
+    MAP("지도", Glyph.Map), ROUTE("경로", Glyph.Route), MORE("더보기", Glyph.More),
+}
+
+internal enum class Panel { NEARBY, DETAIL, SEARCH, HELP, FILTERS }
 internal enum class Endpoint(val title: String) { START("출발지"), DESTINATION("목적지") }
 internal enum class LocationAction { INITIAL, CENTER, ROUTE_START, SHARE }
 internal enum class InitialLocation { WAITING, PERMISSION, FIXING, READY, DENIED, UNAVAILABLE }
@@ -73,6 +77,10 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     var datasetError by mutableStateOf(false)
         private set
     var panel by mutableStateOf<Panel?>(null)
+    var tab by mutableStateOf(MainTab.MAP)
+        private set
+    var showingRouteResults by mutableStateOf(false)
+        private set
     var filters by mutableStateOf(FacilityType.entries.toSet())
         private set
     var viewport by mutableStateOf<Viewport?>(null)
@@ -178,7 +186,6 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             val place = facility?.asPlace() ?: Place(name, point)
             setEndpoint(endpoint, place)
             picking = null
-            panel = Panel.PLAN
         } else if (facilityId != null) {
             repository?.find(facilityId)?.let { select(it, move = false) }
         }
@@ -192,7 +199,26 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
 
     fun cancelMapPick() {
         picking = null
-        panel = Panel.PLAN
+    }
+
+    fun openTab(destination: MainTab) {
+        panel = null
+        message = null
+        tab = destination
+    }
+
+    fun editRoute() {
+        showingRouteResults = false
+    }
+
+    fun reopenRouteResults() {
+        showingRouteResults = routes != null || routeBusy
+        if (showingRouteResults) {
+            val result = routes
+            if (result != null) {
+                cameraRequest = CameraRequest(result.standard.points + result.alternative?.points.orEmpty())
+            }
+        }
     }
 
     fun beginSearch(endpoint: Endpoint? = null) {
@@ -243,7 +269,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         val endpoint = searchEndpoint
         if (endpoint != null) {
             setEndpoint(endpoint, place)
-            panel = Panel.PLAN
+            panel = null
             return
         }
         if (place.facility != null) {
@@ -256,7 +282,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
 
     fun routeToSelected() {
         selected?.let { setEndpoint(Endpoint.DESTINATION, it.asPlace()) }
-        panel = Panel.PLAN
+        openTab(MainTab.ROUTE)
     }
 
     fun setEndpoint(endpoint: Endpoint, place: Place) {
@@ -275,7 +301,6 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             if (mayCenterOnInitialLocation) moveTo(point, if (approximate) 14.4 else 16.1)
         } else if (action == LocationAction.ROUTE_START) {
             setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
-            panel = Panel.PLAN
         } else if (action == LocationAction.CENTER) {
             moveTo(point, if (approximate) 14.4 else 16.6)
         }
@@ -322,7 +347,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             return
         }
         clearResults()
-        panel = Panel.RESULTS
+        showingRouteResults = true
         routeBusy = true
         val generation = routeGeneration
         routingJob = viewModelScope.launch {
@@ -362,7 +387,6 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     fun backFromPanel() {
         panel = when {
             panel == Panel.HELP -> helpReturnPanel
-            panel == Panel.SEARCH && searchEndpoint != null -> Panel.PLAN
             else -> null
         }
         message = null
@@ -372,6 +396,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         routeGeneration++
         routingJob?.cancel()
         routeBusy = false
+        showingRouteResults = false
         routes = null
         useAlternative = false
         routeError = null

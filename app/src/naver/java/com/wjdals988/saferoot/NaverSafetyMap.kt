@@ -37,7 +37,7 @@ import kotlin.math.roundToInt
 
 // NAVER uses 256 dp tiles at zoom zero. The app's MapLibre zoom uses 512 dp tiles.
 private const val NAVER_ZOOM_OFFSET = 1.0
-private const val INITIAL_LOAD_TIMEOUT_MILLIS = 10_000L
+private const val INITIAL_LOAD_TIMEOUT_MILLIS = 15_000L
 
 internal fun createNaverMapView(context: Context, clientId: String): MapView {
     NaverMapSdk.getInstance(context).client = NaverMapSdk.NcpKeyClient(clientId)
@@ -65,7 +65,7 @@ internal class NaverSafetyMap(
     override val view: MapView,
     private val restoreCamera: Boolean,
     restoredRequest: Long?,
-    private val onProviderUnavailable: () -> Unit = {},
+    private val onProviderUnavailable: (NaverMapFailure) -> Unit,
 ) : MapSurface {
     override val attribution: String? = null
     override var basemapState: BasemapState = BasemapState.LOADING
@@ -79,14 +79,25 @@ internal class NaverSafetyMap(
 
     private val density = view.resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
-    private val sdk = NaverMapSdk.getInstance(view.context)
+    private val sdk = NaverMapSdk.getInstance(view.context.applicationContext)
     private val previousAuthListener = sdk.onAuthFailedListener
-    private val authListener = NaverMapSdk.OnAuthFailedListener { handler.post(::unavailable) }
-    private val loadTimeout = Runnable { if (basemapState == BasemapState.LOADING) unavailable() }
+    private val authListener = NaverMapSdk.OnAuthFailedListener { error ->
+        val reason = when (error.errorCode) {
+            "401" -> NaverMapFailure.AUTHORIZATION
+            "429" -> NaverMapFailure.QUOTA_OR_SERVICE
+            "800" -> NaverMapFailure.CLIENT_MISSING
+            else -> NaverMapFailure.AUTH_OTHER
+        }
+        handler.post { unavailable(reason) }
+    }
+    private val loadTimeout = Runnable {
+        if (loadingWhileVisible()) unavailable(NaverMapFailure.INITIAL_LOAD_TIMEOUT)
+    }
     private val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldL, oldT, oldR, oldB ->
         if (right - left != oldR - oldL || bottom - top != oldB - oldT) {
             applyCamera()
             syncViewport()
+            armLoadTimeout()
         }
     }
 
@@ -117,10 +128,12 @@ internal class NaverSafetyMap(
     private var fittedSize: Pair<Int, Int>? = null
     private var nightMode = true
     private var destroyed = false
+    private var resumed = false
     private var movingByGesture = false
 
-    init {
+    fun create(savedState: Bundle?) {
         sdk.onAuthFailedListener = authListener
+        view.onCreate(savedState)
         // NAVER's logo remains accessible, along with the SDK's linked map notices.
         view.addOnLayoutChangeListener(layoutListener)
         view.getMapAsync { current ->
@@ -141,15 +154,17 @@ internal class NaverSafetyMap(
                 syncViewport()
             }
             current.onMapClickListener = NaverMap.OnMapClickListener { _, location -> onTap(location.toRoutePoint(), null) }
-            current.addOnLoadListener { markOnlineIfReady() }
-            current.addOnMapRenderedListener { fullyRendered, _ -> if (fullyRendered) markOnlineIfReady() }
+            current.addOnLoadListener { markOnline() }
+            current.addOnMapRenderedListener { fullyRendered, _ ->
+                if (fullyRendered && current.isLoaded) markOnline()
+            }
             clusterer = createClusterer(current)
             updateFacilities()
             updateRoutes()
             updatePositions()
             applyCamera()
             syncViewport()
-            markOnlineIfReady()
+            if (current.isLoaded) markOnline()
         }
     }
 
@@ -204,14 +219,26 @@ internal class NaverSafetyMap(
         map?.forceRefresh()
     }
 
-    override fun onStart() {
-        view.onStart()
-        if (basemapState == BasemapState.LOADING) armLoadTimeout()
+    override fun setPaneVisible(visible: Boolean) {
+        val visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        if (view.visibility == visibility) return
+        view.visibility = visibility
+        armLoadTimeout()
     }
 
-    override fun onResume() = view.onResume()
+    override fun onStart() = view.onStart()
 
-    override fun onPause() = view.onPause()
+    override fun onResume() {
+        view.onResume()
+        resumed = true
+        armLoadTimeout()
+    }
+
+    override fun onPause() {
+        resumed = false
+        handler.removeCallbacks(loadTimeout)
+        view.onPause()
+    }
 
     override fun onStop() {
         handler.removeCallbacks(loadTimeout)
@@ -237,24 +264,28 @@ internal class NaverSafetyMap(
         view.onDestroy()
     }
 
+    private fun loadingWhileVisible(): Boolean = resumed && view.visibility == View.VISIBLE &&
+        view.width > 0 && view.height > 0 && basemapState == BasemapState.LOADING
+
     private fun armLoadTimeout() {
         handler.removeCallbacks(loadTimeout)
-        handler.postDelayed(loadTimeout, INITIAL_LOAD_TIMEOUT_MILLIS)
+        if (loadingWhileVisible()) {
+            handler.postDelayed(loadTimeout, INITIAL_LOAD_TIMEOUT_MILLIS)
+        }
     }
 
-    private fun markOnlineIfReady() {
-        val current = map ?: return
-        if (basemapState == BasemapState.LOADING && current.isLoaded && current.isFullyRendered) {
+    private fun markOnline() {
+        if (!destroyed && basemapState == BasemapState.LOADING) {
             handler.removeCallbacks(loadTimeout)
             publish(BasemapState.ONLINE)
         }
     }
 
-    private fun unavailable() {
+    private fun unavailable(reason: NaverMapFailure) {
         if (destroyed || basemapState == BasemapState.UNAVAILABLE) return
         handler.removeCallbacks(loadTimeout)
         publish(BasemapState.UNAVAILABLE)
-        onProviderUnavailable()
+        onProviderUnavailable(reason)
     }
 
     private fun publish(value: BasemapState) {
