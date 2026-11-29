@@ -344,11 +344,11 @@ private fun MapPane(
                     showSearch && (initial == InitialLocation.PERMISSION || initial == InitialLocation.FIXING) ->
                         MapMessage("현재 위치 확인 중…")
                     showSearch && initial == InitialLocation.DENIED ->
-                        MapMessage(if (largerText) "위치 권한 필요" else "위치 권한이 필요해요", "권한 설정") {
+                        MapMessage(if (largerText) "위치 권한" else "위치 권한이 필요해요", "권한 설정") {
                             locate(LocationAction.CENTER)
                         }
                     showSearch && initial == InitialLocation.UNAVAILABLE ->
-                        MapMessage(if (largerText) "위치 확인 실패" else "현재 위치를 찾지 못했어요", "재시도") {
+                        MapMessage(if (largerText) "위치 미확인" else "현재 위치를 찾지 못했어요", "재시도") {
                             locate(LocationAction.CENTER)
                         }
                     outside -> MapMessage("시설과 도보 경로는 서울에서 제공해요", "서울 보기", model::moveToCity)
@@ -361,7 +361,7 @@ private fun MapPane(
                 if (basemap == BasemapState.UNAVAILABLE && (!largerText || (!locationMessage && !outside && !model.datasetError))) {
                     val offline = when {
                         outside -> "배경 지도 연결 끊김"
-                        largerText -> "서울 오프라인"
+                        largerText -> "오프라인"
                         else -> "서울 오프라인 지도"
                     }
                     MapMessage(offline, if (largerText) "연결" else "다시 연결", map::retryStyle)
