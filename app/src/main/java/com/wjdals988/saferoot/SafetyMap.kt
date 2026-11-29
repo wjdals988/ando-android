@@ -1,18 +1,30 @@
 package com.wjdals988.saferoot
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.TextPaint
+import android.text.TextUtils
+import android.view.View
+import java.io.IOException
 import java.net.URI
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import android.view.View
 import androidx.compose.ui.graphics.toArgb
 import com.wjdals988.saferoot.data.Facility
 import com.wjdals988.saferoot.data.FacilityType
+import com.wjdals988.saferoot.data.NamedPlace
+import com.wjdals988.saferoot.data.NamedPlaceType
+import com.wjdals988.saferoot.data.SeoulPlaceIndex
 import com.wjdals988.saferoot.routing.RouteOptions
 import com.wjdals988.saferoot.routing.RoutePoint
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -68,6 +80,9 @@ internal class SafetyMap(
     private var handlingFallback = false
     private var resumed = false
     private var timeout: Runnable? = null
+    private var namedPlaceJob: Job? = null
+    private var namedPlaceViewport: Viewport? = null
+    private var namedPlaceImages = emptySet<String>()
 
     override var onViewport: (Viewport) -> Unit = {}
     override var onTap: (RoutePoint, String?) -> Unit = { _, _ -> }
@@ -240,7 +255,7 @@ internal class SafetyMap(
         val generation = ++requestGeneration
         timeout?.let(view::removeCallbacks)
         publish(BasemapState.UNAVAILABLE)
-        val background = if (night) "#1B293B" else "#E9EEE8"
+        val background = if (night) "#1B293B" else "#F4F4EE"
         val styleJson = """
             {"version":8,"sources":{},"layers":[{"id":"background","type":"background",
             "paint":{"background-color":"$background"}}]}
@@ -287,19 +302,19 @@ internal class SafetyMap(
                     lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
                 ))
         }
-        area("park", "#CFDFCA", "#283D38")
-        area("river", "#B7D3E1", "#20425B")
+        area("park", "#D6E4D1", "#283D38")
+        area("river", "#B6D8E8", "#20425B")
         road("boundary", "#96A5A1", "#607184", 1.5f)
         style.addSource(GeoJsonSource("local-streets", URI("asset://basemap-seoul-streets.geojson")))
         val streets = eq(get("kind"), literal("local"))
         style.addLayer(LineLayer("local-street-edge", "local-streets").withFilter(streets)
             .withProperties(
-                lineColor(if (night) "#263543" else "#BCC9C5"), lineWidth(3.7f),
+                lineColor(if (night) "#263543" else "#BFCBC3"), lineWidth(3.7f),
                 lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
             ).apply { minZoom = 14.0f })
         style.addLayer(LineLayer("local-street", "local-streets").withFilter(streets)
             .withProperties(
-                lineColor(if (night) "#516070" else "#FFFCF7"), lineWidth(2.35f),
+                lineColor(if (night) "#516070" else "#FFFDF8"), lineWidth(2.35f),
                 lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
             ).apply { minZoom = 14.0f })
         style.addLayer(LineLayer("local-walkway", "local-streets")
@@ -347,7 +362,7 @@ internal class SafetyMap(
         }
         collection.features().orEmpty().asSequence().filter {
             it.geometry() is Point && it.getStringProperty("kind") == "neighborhood"
-        }.take(96).forEachIndexed { index, site ->
+        }.take(25).forEachIndexed { index, site ->
             val name = site.getStringProperty("name")?.takeIf(String::isNotBlank) ?: return@forEachIndexed
             val imageId = "district-label-$index"
             val x = 4 * density
@@ -371,8 +386,112 @@ internal class SafetyMap(
         return OfflineLabels(images, points)
     }
 
+    private fun configureNamedPlaces(style: Style) {
+        namedPlaceJob?.cancel()
+        namedPlaceImages = emptySet()
+        namedPlaceViewport = null
+        style.addSource(GeoJsonSource(NAMED_PLACES_SOURCE))
+        style.addLayer(SymbolLayer(NAMED_PLACES_LAYER, NAMED_PLACES_SOURCE).withProperties(
+            iconImage(get("icon")),
+            iconAnchor(Property.ICON_ANCHOR_LEFT),
+            iconOffset(arrayOf(-7f, 0f)),
+            iconAllowOverlap(false), iconIgnorePlacement(false), iconPadding(4f),
+            symbolSortKey(get("order")),
+        ).apply { minZoom = SeoulPlaceIndex.MIN_LABEL_ZOOM.toFloat() })
+    }
+
+    private fun updateNamedPlaces(viewport: Viewport) {
+        val style = activeStyle ?: return
+        if (namedPlaceViewport == viewport) return
+        namedPlaceViewport = viewport
+        namedPlaceJob?.cancel()
+        val generation = requestGeneration
+        val previousImages = namedPlaceImages
+        val dark = night
+        namedPlaceJob = renderScope.launch {
+            val places = if (viewport.zoom < SeoulPlaceIndex.MIN_LABEL_ZOOM) {
+                emptyList()
+            } else {
+                try {
+                    val index = withContext(Dispatchers.IO) { SeoulPlaceIndex.load(view.context) }
+                    withContext(Dispatchers.Default) {
+                        index.viewport(
+                            viewport.south, viewport.west, viewport.north, viewport.east, viewport.zoom,
+                        )
+                    }
+                } catch (error: IOException) {
+                    emptyList()
+                } catch (error: IllegalArgumentException) {
+                    emptyList()
+                }
+            }
+            val images = withContext(Dispatchers.Default) {
+                HashMap<String, Bitmap>().apply {
+                    places.forEach { place ->
+                        val id = namedPlaceImageId(place)
+                        if (id !in previousImages) put(id, namedPlaceBitmap(place, dark))
+                    }
+                }
+            }
+            if (generation != requestGeneration || activeStyle !== style) return@launch
+            val source = style.getSourceAs<GeoJsonSource>(NAMED_PLACES_SOURCE) ?: return@launch
+            if (images.isNotEmpty()) style.addImages(images)
+            source.setGeoJson(FeatureCollection.fromFeatures(places.mapIndexed { order, place ->
+                Feature.fromGeometry(Point.fromLngLat(place.longitude, place.latitude)).apply {
+                    addStringProperty("placeId", place.id)
+                    addStringProperty("icon", namedPlaceImageId(place))
+                    addNumberProperty("order", order)
+                }
+            }))
+            namedPlaceImages = places.mapTo(HashSet(), ::namedPlaceImageId)
+            (previousImages - namedPlaceImages).forEach(style::removeImage)
+        }
+    }
+
+    private fun namedPlaceBitmap(place: NamedPlace, dark: Boolean): Bitmap {
+        val important = place.type.priority <= NamedPlaceType.HEALTH.priority
+        val foreground = when (place.type) {
+            NamedPlaceType.STATION -> if (dark) "#C9DAFF" else "#234E7A"
+            NamedPlaceType.PARK -> if (dark) "#CDE6BF" else "#375D46"
+            NamedPlaceType.CAFE, NamedPlaceType.RESTAURANT -> if (dark) "#F0D8BD" else "#715137"
+            else -> if (dark) "#E6EDF8" else "#3D4B57"
+        }.let(AndroidColor::parseColor)
+        val outline = if (dark) Navy.toArgb() else AndroidColor.rgb(244, 244, 238)
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = (if (important) 13.0f else 11.5f) * density
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        val name = TextUtils.ellipsize(place.name, paint, 164f * density, TextUtils.TruncateAt.END).toString()
+        val x = 13 * density
+        val middle = 10.5f * density
+        val baseline = middle - (paint.ascent() + paint.descent()) / 2
+        val bitmap = Bitmap.createBitmap(
+            (x + paint.measureText(name) + 4 * density).roundToInt().coerceAtLeast(1),
+            (21 * density).roundToInt().coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888,
+        )
+        bitmap.density = (density * 160).roundToInt()
+        val canvas = Canvas(bitmap)
+        paint.color = outline
+        canvas.drawCircle(7 * density, middle, 3.7f * density, paint)
+        paint.color = foreground
+        canvas.drawCircle(7 * density, middle, 2.35f * density, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeJoin = Paint.Join.ROUND
+        paint.strokeWidth = 2.8f * density
+        paint.color = outline
+        canvas.drawText(name, x, baseline, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = foreground
+        canvas.drawText(name, x, baseline, paint)
+        return bitmap
+    }
+
+    private fun namedPlaceImageId(place: NamedPlace) = "local-label-${place.id}"
+
     private fun configure(style: Style, showClusterNumbers: Boolean = true) {
         activeStyle = style
+        configureNamedPlaces(style)
         style.addSource(GeoJsonSource("paths"))
         style.addLayer(LineLayer("path-outline", "paths")
             .withFilter(eq(get("selected"), literal(true))).withProperties(
@@ -420,6 +539,11 @@ internal class SafetyMap(
         }
         style.addLayer(SymbolLayer("position-markers", "positions").withProperties(
             iconImage(get("icon")), iconAllowOverlap(true), iconIgnorePlacement(true),
+            iconAnchor(Expression.switchCase(
+                eq(get("icon"), literal("position-CURRENT")),
+                literal(Property.ICON_ANCHOR_CENTER),
+                literal(Property.ICON_ANCHOR_BOTTOM),
+            )),
         ))
         updateFacilities()
         updateRoutes()
@@ -487,10 +611,12 @@ internal class SafetyMap(
         if (view.width < 2 || view.height < 2) return
         val region = current.projection.visibleRegion.latLngBounds
         val target = current.cameraPosition.target ?: return
-        onViewport(Viewport(
+        val viewport = Viewport(
             region.latitudeSouth, region.longitudeWest, region.latitudeNorth, region.longitudeEast,
             target.routePoint(), current.cameraPosition.zoom,
-        ))
+        )
+        onViewport(viewport)
+        updateNamedPlaces(viewport)
     }
 
     private fun handleTap(location: LatLng): Boolean {
@@ -518,8 +644,19 @@ internal class SafetyMap(
                 return true
             }
         }
-        onTap(location.routePoint(), null)
+        val place = current.queryRenderedFeatures(tap, NAMED_PLACES_LAYER)
+            .firstOrNull { it.hasProperty("placeId") }
+        val placePoint = place?.geometry() as? Point
+        onTap(
+            placePoint?.let { RoutePoint(it.latitude(), it.longitude()) } ?: location.routePoint(),
+            place?.getStringProperty("placeId"),
+        )
         return true
+    }
+
+    private companion object {
+        const val NAMED_PLACES_SOURCE = "seoul-named-places"
+        const val NAMED_PLACES_LAYER = "seoul-place-labels"
     }
 }
 

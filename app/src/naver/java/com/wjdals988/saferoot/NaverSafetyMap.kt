@@ -46,8 +46,8 @@ internal fun createNaverMapView(context: Context, clientId: String): MapView {
         NaverMapOptions()
             .locale(Locale.KOREA)
             .camera(CameraPosition(CITY_CENTER.toNaverPoint(), CITY_ZOOM + NAVER_ZOOM_OFFSET))
-            .mapType(NaverMap.MapType.Navi)
-            .nightModeEnabled(true)
+            .mapType(NaverMap.MapType.Basic)
+            .nightModeEnabled(false)
             .minZoom(8.0 + NAVER_ZOOM_OFFSET)
             .maxZoom(19.0 + NAVER_ZOOM_OFFSET)
             .indoorEnabled(false)
@@ -111,7 +111,8 @@ internal class NaverSafetyMap(
     private val positionMarkers by lazy {
         PositionMarker.entries.map { marker ->
             Marker(OverlayImage.fromBitmap(positionMarkerBitmap(marker, px(28f)))).apply {
-                anchor = PointF(0.5f, 0.5f)
+                val anchorY = if (marker == PositionMarker.CURRENT) 0.5f else 27f / 28f
+                anchor = PointF(0.5f, anchorY)
                 width = px(28f)
                 height = width
                 zIndex = 10 + marker.ordinal
@@ -126,7 +127,7 @@ internal class NaverSafetyMap(
     private var positions = listOf<RoutePoint?>(null, null, null, null)
     private var request: CameraRequest? = null
     private var fittedSize: Pair<Int, Int>? = null
-    private var nightMode = true
+    private var nightMode = false
     private var destroyed = false
     private var resumed = false
     private var movingByGesture = false

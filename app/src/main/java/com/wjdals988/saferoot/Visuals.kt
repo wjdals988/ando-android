@@ -30,8 +30,7 @@ internal val NavySurface = Color(0xFF1B2B45)
 internal val Ink = Color(0xFF17243B)
 internal val Paper = Color(0xFFF7F9FC)
 internal val Mint = Color(0xFFB6F0E1)
-internal val Teal = Color(0xFF006353)
-internal val MapDayPaper = Color(0xFFE9EEE8)
+internal val MapDayPaper = Color(0xFFF4F4EE)
 internal val MapNightPaper = Color(0xFF1B293B)
 internal val StandardRouteOnPaper = Color(0xFF2158A8)
 internal val AlternateRouteOnPaper = Color(0xFF086D5F)
@@ -167,26 +166,36 @@ internal fun positionMarkerBitmap(marker: PositionMarker, pixels: Int): Bitmap {
             paint.color = StandardRouteOnPaper.toArgb()
             canvas.drawCircle(14f, 14f, 6.5f, paint)
         }
-        PositionMarker.START, PositionMarker.DESTINATION -> {
+        PositionMarker.START, PositionMarker.DESTINATION, PositionMarker.FOCUS -> {
+            val pin = Path().apply {
+                moveTo(14f, 26f)
+                cubicTo(10.3f, 21.9f, 3.2f, 16.7f, 3.2f, 11.5f)
+                cubicTo(3.2f, 5.4f, 8.1f, 1.6f, 14f, 1.6f)
+                cubicTo(19.9f, 1.6f, 24.8f, 5.4f, 24.8f, 11.5f)
+                cubicTo(24.8f, 16.7f, 17.7f, 21.9f, 14f, 26f)
+                close()
+            }
+            paint.color = when (marker) {
+                PositionMarker.START -> StandardRouteOnPaper
+                PositionMarker.DESTINATION -> AlternateRouteOnPaper
+                else -> BrandInk
+            }.toArgb()
+            canvas.drawPath(pin, paint)
             paint.color = Paper.toArgb()
-            canvas.drawCircle(14f, 14f, 13f, paint)
-            paint.color = (if (marker == PositionMarker.START) StandardRouteOnPaper else Emergency).toArgb()
-            canvas.drawCircle(14f, 14f, 11.3f, paint)
-            paint.color = Paper.toArgb()
-            paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-            paint.textAlign = Paint.Align.CENTER
-            paint.textSize = 12f
-            canvas.drawText(if (marker == PositionMarker.START) "출" else "도",
-                14f, 14f - (paint.ascent() + paint.descent()) / 2, paint)
-        }
-        PositionMarker.FOCUS -> {
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 4f
-            paint.color = Paper.toArgb()
-            canvas.drawCircle(14f, 14f, 11f, paint)
+            paint.strokeJoin = Paint.Join.ROUND
             paint.strokeWidth = 2f
-            paint.color = Teal.toArgb()
-            canvas.drawCircle(14f, 14f, 11f, paint)
+            canvas.drawPath(pin, paint)
+            paint.style = Paint.Style.FILL
+            if (marker == PositionMarker.FOCUS) {
+                canvas.drawCircle(14f, 11.25f, 3.5f, paint)
+            } else {
+                paint.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = 11f
+                canvas.drawText(if (marker == PositionMarker.START) "출" else "도",
+                    14f, 11f - (paint.ascent() + paint.descent()) / 2, paint)
+            }
         }
     }
     return bitmap

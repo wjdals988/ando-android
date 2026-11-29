@@ -33,3 +33,15 @@ curl -fsSLo /tmp/han-3769500.json https://api.openstreetmap.org/api/0.6/relation
 ```
 
 도로와 보행로는 0.02도 격자의 MultiLineString으로 묶습니다. 2026년 11월 28일 스냅샷 기준 372개 피처이고 원본 GeoJSON은 4,411,828바이트입니다.
+
+## 지도 장소 라벨과 목적지 검색
+
+`app/src/main/assets/map_places_seoul.tsv.gzip`에는 동일한 OpenStreetMap 서울 스냅샷에서 확인한 이름과 위치 77,570건을 넣었습니다. 유형은 역·터미널, 공원, 주요 장소, 의료기관, 학교, 편의점, 약국, 카페, 음식점, 상점, 건물입니다. 한국어 이름 태그를 우선 표시하고 원본의 영어명, 다른 표기, 브랜드명, 주소는 검색에 활용합니다. 주소 태그가 없는 장소는 이름과 유형으로 검색할 수 있습니다.
+
+MapLibre 지도는 화면 안의 장소를 확대 수준에 맞게 뽑고, 각 후보의 라벨 위치를 분산시킨 뒤 지도 엔진에서 시설 핀 등과 겹치는 글자를 숨깁니다. 음식점·카페·상점은 확대 수준 16.0부터 표시됩니다. 장소 검색은 지도 타일 연결과 관계없이 기기에서 동작합니다. Naver 지도 사용 시 지도 바탕의 상호와 장소 라벨은 Naver가 표시하고 앱의 목적지 검색은 같은 로컬 인덱스를 사용합니다.
+
+```sh
+/tmp/gilgyeot-basemap-env/bin/python -B tools/basemap/build_places.py /tmp/seoul-non-military.osm.pbf
+```
+
+TSV 열은 ID, 유형, 이름, 위도, 경도, 주소, 별칭 순서입니다. 중복되는 시설 이름과 근접 좌표를 정리하고, 건물 동 번호만 적힌 기록과 상권 밀도가 높은 미용·헤어 유형은 제외했습니다. 면으로 등록된 장소는 그 면 안의 대표 위치를 사용합니다. 상호와 운영 여부는 바뀔 수 있으며, 포함된 지점은 OpenStreetMap에 등록된 기록입니다. [OpenStreetMap 저작권 및 ODbL 1.0](https://www.openstreetmap.org/copyright) · [OpenStreetMap Korea 서울 스냅샷](https://tiles.osm.kr/download/)

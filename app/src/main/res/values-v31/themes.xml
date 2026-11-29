@@ -2,7 +2,6 @@
     <style name="Theme.Bamgil" parent="Theme.Bamgil.Base">
         <item name="android:windowBackground">@color/bamgil_ink</item>
         <item name="android:windowSplashScreenBackground">@color/bamgil_ink</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/bamgil_launch_animated</item>
-        <item name="android:windowSplashScreenAnimationDuration">280</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_bamgil</item>
     </style>
 </resources>

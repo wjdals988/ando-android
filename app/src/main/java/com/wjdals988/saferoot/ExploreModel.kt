@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.wjdals988.saferoot.data.Facility
 import com.wjdals988.saferoot.data.FacilityRepository
 import com.wjdals988.saferoot.data.FacilityType
+import com.wjdals988.saferoot.data.NamedPlace
+import com.wjdals988.saferoot.data.SeoulPlaceIndex
 import com.wjdals988.saferoot.routing.RouteFacility
 import com.wjdals988.saferoot.routing.RouteOptions
 import com.wjdals988.saferoot.routing.RoutePoint
@@ -59,14 +61,14 @@ internal enum class MainTab(val title: String, val glyph: Glyph) {
 
 internal enum class Panel { NEARBY, DETAIL, SEARCH, HELP, FILTERS }
 internal enum class Endpoint(val title: String) { START("출발지"), DESTINATION("목적지") }
-internal enum class LocationAction { INITIAL, CENTER, ROUTE_START, SHARE }
+internal enum class LocationAction { INITIAL, CENTER, ROUTE_START, QUICK_ROUTE, SHARE }
 internal enum class InitialLocation { WAITING, PERMISSION, FIXING, READY, DENIED, UNAVAILABLE }
-internal enum class MapTheme(val label: String) { SYSTEM("시스템"), DAY("밝게"), NIGHT("어둡게") }
+internal enum class MapTheme(val label: String) { DAY("밝게"), SYSTEM("시스템"), NIGHT("어둡게") }
 
 internal class ExploreModel(application: Application) : AndroidViewModel(application) {
     private val mapPreferences = application.getSharedPreferences("map_appearance", android.content.Context.MODE_PRIVATE)
     var mapTheme by mutableStateOf(
-        MapTheme.entries.firstOrNull { it.name == mapPreferences.getString("theme", null) } ?: MapTheme.SYSTEM,
+        MapTheme.entries.firstOrNull { it.name == mapPreferences.getString("theme", null) } ?: MapTheme.DAY,
     )
         private set
 
@@ -91,7 +93,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     var viewport by mutableStateOf<Viewport?>(null)
     var cameraRequest by mutableStateOf<CameraRequest?>(null)
         private set
-    var selected by mutableStateOf<Facility?>(null)
+    var selectedPlace by mutableStateOf<Place?>(null)
         private set
     var userLocation by mutableStateOf<RoutePoint?>(null)
         private set
@@ -130,6 +132,8 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     private var nextUpdateCheck = 0L
     private var helpReturnPanel: Panel? = null
     private var places = emptyList<Place>()
+    private var namedPlaces: SeoulPlaceIndex? = null
+    private var quickDestination: Place? = null
 
     init {
         loadFacilities()
@@ -141,6 +145,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             try {
                 val app = getApplication<Application>()
                 repository = withContext(Dispatchers.IO) { FacilityRepository.load(app) }
+                namedPlaces = withContext(Dispatchers.IO) { runCatching { SeoulPlaceIndex.load(app) }.getOrNull() }
                 places = withContext(Dispatchers.IO) {
                     runCatching {
                         app.assets.open("routing_places.tsv").bufferedReader().useLines { lines ->
@@ -174,26 +179,32 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun select(facility: Facility, move: Boolean) {
-        selected = facility
-        panel = Panel.DETAIL
-        if (move) {
-            cancelInitialCentering()
-            filters = filters + facility.type
-            moveTo(facility.point(), 16.7)
-        }
+        selectPlace(facility.asPlace(), move)
     }
 
-    fun onMapTap(point: RoutePoint, facilityId: String?) {
+    private fun selectPlace(place: Place, move: Boolean) {
+        selectedPlace = place
+        panel = null
+        if (!move) return
+        cancelInitialCentering()
+        place.facility?.let { filters = filters + it.type }
+        moveTo(place.point, 16.7)
+    }
+
+    fun clearSelectedPlace() {
+        selectedPlace = null
+    }
+
+    fun onMapTap(point: RoutePoint, siteId: String?) {
         cancelInitialCentering()
         val endpoint = picking
+        val place = siteId?.let { repository?.find(it)?.asPlace() ?: namedPlaces?.find(it)?.asPlace() }
         if (endpoint != null) {
-            val facility = facilityId?.let { repository?.find(it) }
             val name = if (endpoint == Endpoint.START) "지도에서 고른 출발지" else "지도에서 고른 목적지"
-            val place = facility?.asPlace() ?: Place(name, point)
-            setEndpoint(endpoint, place)
+            setEndpoint(endpoint, place ?: Place(name, point))
             picking = null
-        } else if (facilityId != null) {
-            repository?.find(facilityId)?.let { select(it, move = false) }
+        } else if (tab == MainTab.MAP) {
+            selectPlace(place ?: Place("지도에서 고른 위치", point), move = false)
         }
     }
 
@@ -210,6 +221,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     fun openTab(destination: MainTab) {
         panel = null
         message = null
+        if (tab != destination) quickDestination = null
         tab = destination
         if (destination == MainTab.MORE) checkForAppUpdate()
     }
@@ -263,12 +275,14 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         val center = viewport?.center ?: CITY_CENTER
         val facilities = repository?.all.orEmpty()
         val indexedPlaces = places
+        val namedIndex = namedPlaces
         searchJob = viewModelScope.launch {
             delay(130)
             searchResults = withContext(Dispatchers.Default) {
                 val words = query.split(Regex("\\s+"))
                 fun matches(value: String) = words.all { value.contains(it, ignoreCase = true) }
                 val foundPlaces = indexedPlaces.filter { matches(it.name) }
+                val namedMatches = namedIndex?.search(query, center.latitude, center.longitude).orEmpty()
                 val scope = this
                 val foundFacilities = facilities.asSequence().filter {
                     scope.ensureActive()
@@ -276,7 +290,8 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
                         it.name.contains(word, ignoreCase = true) || it.address.contains(word, ignoreCase = true)
                     }
                 }.map(Facility::asPlace)
-                (foundPlaces.asSequence() + foundFacilities)
+                (foundPlaces.asSequence() + namedMatches.asSequence().map(NamedPlace::asPlace) + foundFacilities)
+                    .distinctBy { Triple(it.name, it.point.latitude, it.point.longitude) }
                     .sortedWith(
                         compareByDescending<Place> { it.name.equals(query, ignoreCase = true) }
                             .thenByDescending { it.name.startsWith(query, ignoreCase = true) }
@@ -294,20 +309,21 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             panel = null
             return
         }
-        if (place.facility != null) {
-            select(place.facility, move = true)
-        } else {
-            moveTo(place.point)
-            panel = null
-        }
+        selectPlace(place, move = true)
     }
 
-    fun routeToSelected() {
-        selected?.let { setEndpoint(Endpoint.DESTINATION, it.asPlace()) }
+    fun routeToSelected(): Boolean {
+        val place = selectedPlace ?: return false
+        setEndpoint(Endpoint.DESTINATION, place)
+        start = null
+        clearSelectedPlace()
         openTab(MainTab.ROUTE)
+        quickDestination = place
+        return true
     }
 
     fun setEndpoint(endpoint: Endpoint, place: Place) {
+        quickDestination = null
         clearResults()
         when (endpoint) {
             Endpoint.START -> start = place
@@ -323,6 +339,12 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             if (mayCenterOnInitialLocation) moveTo(point, if (approximate) 14.4 else 16.1)
         } else if (action == LocationAction.ROUTE_START) {
             setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
+        } else if (action == LocationAction.QUICK_ROUTE) {
+            if (quickDestination != null && quickDestination == destination && start == null && panel == null && picking == null) {
+                setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
+                compareRoutes()
+            }
+            quickDestination = null
         } else if (action == LocationAction.CENTER) {
             moveTo(point, if (approximate) 14.4 else 16.6)
         }
@@ -432,6 +454,8 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
 internal fun Facility.point() = RoutePoint(latitude, longitude)
 
 internal fun Facility.asPlace() = Place(name, point(), address, this)
+
+private fun NamedPlace.asPlace() = Place(name, RoutePoint(latitude, longitude), address.ifBlank { type.label })
 
 internal fun distanceMeters(a: RoutePoint, b: RoutePoint): Int {
     val dy = (a.latitude - b.latitude) * 111_195

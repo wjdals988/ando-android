@@ -22,7 +22,6 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.Lifecycle
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
@@ -49,6 +48,7 @@ class MainActivity : ComponentActivity() {
     private var surface by mutableStateOf<MapSurface?>(null)
     private var pendingLocation: LocationAction? = null
     private var locationJob: Job? = null
+    private var showingIntro by mutableStateOf(false)
     private var usingNaver by mutableStateOf(false)
     private var naverFailure by mutableStateOf<NaverMapFailure?>(null)
     private val locationPreferences by lazy { getSharedPreferences("location_prompt", MODE_PRIVATE) }
@@ -69,9 +69,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Navy.toArgb()),
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
+        showingIntro = savedInstanceState == null && !introShownInProcess
+        introShownInProcess = true
         pendingLocation = savedInstanceState?.getString("locationAction")?.let(LocationAction::valueOf)
         val clientId = BuildConfig.NAVER_MAP_CLIENT_ID
         if (clientId.isNotBlank() && savedInstanceState?.getInt("naverBuild") == BuildConfig.VERSION_CODE) {
@@ -93,12 +95,14 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             BamgilTheme {
-                surface?.let { map ->
-                    ExploreScreen(
-                        model = model, map = map,
-                        locate = ::requestLocation, dial = ::openDialer, openLink = ::openLink,
-                        naverEnabled = usingNaver, naverFailure = naverFailure,
-                    )
+                AndoStartup(showingIntro, onFinished = ::finishIntro) {
+                    surface?.let { map ->
+                        ExploreScreen(
+                            model = model, map = map,
+                            locate = ::requestLocation, dial = ::openDialer, openLink = ::openLink,
+                            naverEnabled = usingNaver, naverFailure = naverFailure,
+                        )
+                    }
                 }
             }
         }
@@ -112,8 +116,12 @@ class MainActivity : ComponentActivity() {
                 .localIdeographFontFamily("sans-serif"),
         )
         view.onCreate(savedState)
-        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-            Configuration.UI_MODE_NIGHT_YES
+        val dark = when (model.mapTheme) {
+            MapTheme.DAY -> false
+            MapTheme.NIGHT -> true
+            MapTheme.SYSTEM -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
         return SafetyMap(view, savedState != null, restoredRequest, dark)
     }
 
@@ -146,6 +154,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        if (!showingIntro || hasLocationPermission()) requestInitialLocation()
+    }
+
+    private fun finishIntro() {
+        showingIntro = false
+        window.decorView.postOnAnimation {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) requestInitialLocation()
+        }
+    }
+
+    private fun requestInitialLocation() {
         if (pendingLocation != null || model.locationBusy) return
         when {
             model.initialLocation == InitialLocation.WAITING -> requestLocation(LocationAction.INITIAL)
@@ -160,6 +179,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        showingIntro = false
         locationJob?.cancel()
         surface?.onStop()
         super.onStop()
@@ -349,4 +369,8 @@ class MainActivity : ComponentActivity() {
     private fun hasFineLocation() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
+
+    private companion object {
+        var introShownInProcess = false
+    }
 }
