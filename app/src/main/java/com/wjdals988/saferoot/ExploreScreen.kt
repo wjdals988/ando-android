@@ -419,7 +419,7 @@ private fun BrandHeader() {
                 stringResource(R.string.app_name), color = Paper,
                 modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall,
             )
-            Text("서울 안전귀가 지도", color = QuietLight, style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.app_subtitle), color = QuietLight, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

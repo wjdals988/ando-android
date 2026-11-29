@@ -46,7 +46,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: gilgyeot-android
+          name: ando-android
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/bundle/release/app-release.aab

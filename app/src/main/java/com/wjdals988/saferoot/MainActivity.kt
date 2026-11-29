@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
     private var usingNaver by mutableStateOf(false)
     private var naverFailure by mutableStateOf<NaverMapFailure?>(null)
     private val locationPreferences by lazy { getSharedPreferences("location_prompt", MODE_PRIVATE) }
+    private val locationSettingsHint: String
+        get() = getString(R.string.location_settings_hint, getString(R.string.app_name))
 
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val action = pendingLocation ?: return@registerForActivityResult
@@ -201,7 +203,7 @@ class MainActivity : ComponentActivity() {
         ) {
             launchExternal(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
-                "Android 설정에서 밤길의 위치 권한을 확인해 주세요.",
+                locationSettingsHint,
             )
             return
         }
@@ -233,7 +235,7 @@ class MainActivity : ComponentActivity() {
                 if (action == LocationAction.SHARE) shareLocation(point, approximate)
             } catch (_: SecurityException) {
                 if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
-                else model.message = "Android 설정에서 밤길의 위치 권한을 확인해 주세요."
+                else model.message = locationSettingsHint
             } finally {
                 if (action == LocationAction.INITIAL && model.initialLocation == InitialLocation.FIXING) {
                     model.initialLocation = InitialLocation.WAITING
@@ -319,7 +321,8 @@ class MainActivity : ComponentActivity() {
         val lon = String.format(Locale.US, "%.${digits}f", point.longitude)
         val label = if (approximate) "대략적인 현재 위치" else "현재 위치"
         val zoom = if (approximate) 13 else 17
-        val content = "밤길에서 공유한 ${label}입니다.\nhttps://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=$zoom/$lat/$lon"
+        val mapUrl = "https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=$zoom/$lat/$lon"
+        val content = getString(R.string.share_location_message, getString(R.string.app_name), label, mapUrl)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, content)

@@ -1,3 +1,6 @@
 <resources>
-    <string name="app_name">밤길</string>
+    <string name="app_name">안도</string>
+    <string name="app_subtitle">서울 도보 경로와 안전시설</string>
+    <string name="location_settings_hint">Android 설정에서 %1$s 앱의 위치 권한을 확인해 주세요.</string>
+    <string name="share_location_message">%1$s에서 공유한 %2$s입니다.\n%3$s</string>
 </resources>

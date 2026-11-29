@@ -16,5 +16,5 @@ dependencyResolutionManagement {
         }
     }
 }
-rootProject.name = "Gilgyeot"
+rootProject.name = "Ando"
 include(":app")

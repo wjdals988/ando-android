@@ -1,6 +1,7 @@
 package com.wjdals988.saferoot
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,6 +21,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import java.io.IOException
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -79,6 +82,8 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     var panel by mutableStateOf<Panel?>(null)
     var tab by mutableStateOf(MainTab.MAP)
         private set
+    var appUpdate by mutableStateOf<AppUpdate?>(null)
+        private set
     var showingRouteResults by mutableStateOf(false)
         private set
     var filters by mutableStateOf(FacilityType.entries.toSet())
@@ -122,6 +127,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     private var routingJob: Job? = null
     private var router: RouteRouter? = null
     private var routeGeneration = 0
+    private var nextUpdateCheck = 0L
     private var helpReturnPanel: Panel? = null
     private var places = emptyList<Place>()
 
@@ -205,6 +211,22 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         panel = null
         message = null
         tab = destination
+        if (destination == MainTab.MORE) checkForAppUpdate()
+    }
+
+    private fun checkForAppUpdate() {
+        val now = SystemClock.elapsedRealtime()
+        if (now < nextUpdateCheck) return
+        nextUpdateCheck = now + 15 * 60_000L
+        viewModelScope.launch {
+            try {
+                appUpdate = withContext(Dispatchers.IO) { fetchAppUpdate(BuildConfig.VERSION_NAME) }
+            } catch (_: IOException) {
+                nextUpdateCheck = SystemClock.elapsedRealtime() + 60_000L
+            } catch (_: JSONException) {
+                nextUpdateCheck = SystemClock.elapsedRealtime() + 60_000L
+            }
+        }
     }
 
     fun editRoute() {

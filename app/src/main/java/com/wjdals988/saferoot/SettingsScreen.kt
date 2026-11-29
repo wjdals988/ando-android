@@ -25,6 +25,10 @@ internal enum class SettingsPage(val title: String) {
 private data class ReleaseNotes(val version: String, val changes: List<String>)
 
 private val releaseHistory = listOf(
+    ReleaseNotes("1.3.0", listOf(
+        "앱 이름을 안도로 바꿨어요.",
+        "더보기의 앱 버전에 빨간 점이 뜨면 새 APK를 받을 수 있어요.",
+    )),
     ReleaseNotes("1.2.0", listOf(
         "앱 이름과 아이콘을 밤길로 바꾸고, 시작할 때 길과 가로등이 나타나는 애니메이션을 추가했어요.",
         "지도, 경로, 더보기 탭 사이를 이동해도 지도 위치와 경로 입력을 유지해요.",
@@ -76,8 +80,18 @@ internal fun SettingsContent(
                             }
                             MapProviderRow(basemap, naverEnabled, naverFailure)
                             SettingsHeading("앱 정보", Modifier.padding(top = 12.dp))
-                            SettingsRow("앱 버전 ${BuildConfig.VERSION_NAME}", "업데이트 내역", Glyph.History) {
-                                openPage(SettingsPage.VERSIONS)
+                            val update = model.appUpdate
+                            SettingsRow(
+                                "앱 버전 ${BuildConfig.VERSION_NAME}",
+                                update?.let { "새 버전 ${it.version} APK 다운로드" } ?: "업데이트 내역",
+                                Glyph.History, hasUpdate = update != null,
+                            ) {
+                                if (update != null) openLink(update.apkUrl) else openPage(SettingsPage.VERSIONS)
+                            }
+                            if (update != null) {
+                                TextButton(onClick = { openPage(SettingsPage.VERSIONS) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("업데이트 내역")
+                                }
                             }
                             SettingsRow("시설 데이터 출처", "서울 공공데이터와 갱신 기준", Glyph.Layers) {
                                 openPage(SettingsPage.SOURCES)
@@ -166,7 +180,7 @@ private fun SettingsHeading(title: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SettingsRow(title: String, detail: String, glyph: Glyph, onClick: () -> Unit) {
+private fun SettingsRow(title: String, detail: String, glyph: Glyph, hasUpdate: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
         Row(
@@ -178,8 +192,12 @@ private fun SettingsRow(title: String, detail: String, glyph: Glyph, onClick: ()
                 Mark(glyph, colors.onPrimaryContainer, size = 18.dp)
             }
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    if (hasUpdate) Box(Modifier.size(8.dp).background(colors.error, CircleShape))
+                }
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                    modifier = if (hasUpdate) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
             }
             Mark(Glyph.Arrow, colors.onSurfaceVariant, size = 18.dp)
         }
