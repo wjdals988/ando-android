@@ -431,6 +431,7 @@ private fun MapPane(
 @Composable
 private fun BrandHeader() {
     val colors = MaterialTheme.colorScheme
+    val subtitle = if (LocalDensity.current.fontScale > 1.5f) "서울 안전지도" else stringResource(R.string.app_subtitle)
     Row(
         Modifier.fillMaxWidth().padding(start = 14.dp, end = 18.dp, top = 8.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -444,7 +445,7 @@ private fun BrandHeader() {
                 stringResource(R.string.app_name), color = colors.onSurface,
                 modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge,
             )
-            Text(stringResource(R.string.app_subtitle), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            Text(subtitle, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
