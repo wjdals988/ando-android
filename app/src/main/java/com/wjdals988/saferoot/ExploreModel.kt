@@ -16,8 +16,11 @@ import com.wjdals988.saferoot.routing.RouteFacility
 import com.wjdals988.saferoot.routing.RouteOptions
 import com.wjdals988.saferoot.routing.RoutePoint
 import com.wjdals988.saferoot.routing.RouteRouter
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -47,6 +50,7 @@ internal data class Place(
     val point: RoutePoint,
     val subtitle: String = "",
     val facility: Facility? = null,
+    val category: String = "",
 )
 
 internal data class CameraRequest(
@@ -62,8 +66,13 @@ internal enum class MainTab(val title: String, val glyph: Glyph) {
 internal enum class Panel { NEARBY, DETAIL, SEARCH, HELP, FILTERS }
 internal enum class Endpoint(val title: String) { START("출발지"), DESTINATION("목적지") }
 internal enum class LocationAction { INITIAL, CENTER, ROUTE_START, QUICK_ROUTE, SHARE }
+internal data class LocationRequest(val action: LocationAction, val routeRevision: Int? = null)
 internal enum class InitialLocation { WAITING, PERMISSION, FIXING, READY, DENIED, UNAVAILABLE }
 internal enum class MapTheme(val label: String) { DAY("밝게"), SYSTEM("시스템"), NIGHT("어둡게") }
+internal enum class RouteProgress(val label: String) {
+    LOADING_GRAPH("서울 도보 지도를 준비하는 중…"),
+    CALCULATING("도보 경로를 비교하는 중…"),
+}
 
 internal class ExploreModel(application: Application) : AndroidViewModel(application) {
     private val mapPreferences = application.getSharedPreferences("map_appearance", android.content.Context.MODE_PRIVATE)
@@ -98,6 +107,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     var userLocation by mutableStateOf<RoutePoint?>(null)
         private set
     var locationBusy by mutableStateOf(false)
+    val awaitingRouteLocation: Boolean get() = routeLocationRequest?.let(::isLocationRequestCurrent) == true
     var initialLocation by mutableStateOf(InitialLocation.WAITING)
     private var mayCenterOnInitialLocation = true
     var positionIsApproximate by mutableStateOf(false)
@@ -114,8 +124,9 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         private set
     var useAlternative by mutableStateOf(false)
         private set
-    var routeBusy by mutableStateOf(false)
+    var routeProgress by mutableStateOf<RouteProgress?>(null)
         private set
+    val routeBusy: Boolean get() = routeProgress != null
     var routeError by mutableStateOf<String?>(null)
         private set
     var message by mutableStateOf<String?>(null)
@@ -126,9 +137,12 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         private set
 
     private var searchJob: Job? = null
+    private var facilityLoadJob: Job? = null
     private var routingJob: Job? = null
-    private var router: RouteRouter? = null
+    private var graphLoad: Deferred<RouteRouter>? = null
     private var routeGeneration = 0
+    private var routeLocationRevision = 0
+    private var routeLocationRequest by mutableStateOf<LocationRequest?>(null)
     private var nextUpdateCheck = 0L
     private var helpReturnPanel: Panel? = null
     private var places = emptyList<Place>()
@@ -140,8 +154,9 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun loadFacilities() {
+        if (facilityLoadJob?.isActive == true) return
         datasetError = false
-        viewModelScope.launch {
+        facilityLoadJob = viewModelScope.launch {
             try {
                 val app = getApplication<Application>()
                 repository = withContext(Dispatchers.IO) { FacilityRepository.load(app) }
@@ -178,6 +193,10 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         filters = FacilityType.entries.toSet()
     }
 
+    fun clearFilters() {
+        filters = emptySet()
+    }
+
     fun select(facility: Facility, move: Boolean) {
         selectPlace(facility.asPlace(), move)
     }
@@ -209,6 +228,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun beginMapPick(endpoint: Endpoint) {
+        if (endpoint == Endpoint.START) cancelRouteLocation()
         cancelInitialCentering()
         panel = null
         picking = endpoint
@@ -221,8 +241,10 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     fun openTab(destination: MainTab) {
         panel = null
         message = null
-        if (tab != destination) quickDestination = null
+        val tabChanged = tab != destination
+        if (tabChanged) cancelRouteLocation()
         tab = destination
+        if (tabChanged && destination == MainTab.ROUTE && showingRouteResults) fitRouteResults()
         if (destination == MainTab.MORE) checkForAppUpdate()
     }
 
@@ -242,20 +264,16 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun editRoute() {
-        showingRouteResults = false
+        if (routeBusy) clearResults() else showingRouteResults = false
     }
 
     fun reopenRouteResults() {
         showingRouteResults = routes != null || routeBusy
-        if (showingRouteResults) {
-            val result = routes
-            if (result != null) {
-                cameraRequest = CameraRequest(result.standard.points + result.alternative?.points.orEmpty())
-            }
-        }
+        if (showingRouteResults) fitRouteResults()
     }
 
     fun beginSearch(endpoint: Endpoint? = null) {
+        if (endpoint == Endpoint.START) cancelRouteLocation()
         searchEndpoint = endpoint
         searchText = ""
         searchResults = emptyList()
@@ -323,7 +341,12 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun setEndpoint(endpoint: Endpoint, place: Place) {
-        quickDestination = null
+        if (endpoint == Endpoint.START || routeLocationRequest?.action == LocationAction.QUICK_ROUTE) {
+            cancelRouteLocation()
+        } else {
+            quickDestination = null
+        }
+        message = null
         clearResults()
         when (endpoint) {
             Endpoint.START -> start = place
@@ -331,7 +354,33 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun onLocation(point: RoutePoint, action: LocationAction, approximate: Boolean) {
+    fun beginLocationRequest(action: LocationAction): LocationRequest = when (action) {
+        LocationAction.ROUTE_START, LocationAction.QUICK_ROUTE -> {
+            message = null
+            LocationRequest(action, ++routeLocationRevision).also { routeLocationRequest = it }
+        }
+        else -> LocationRequest(action)
+    }
+
+    fun isLocationRequestCurrent(request: LocationRequest): Boolean = when (request.action) {
+        LocationAction.ROUTE_START -> tab == MainTab.ROUTE && request == routeLocationRequest
+        LocationAction.QUICK_ROUTE -> tab == MainTab.ROUTE && request == routeLocationRequest &&
+            quickDestination != null && quickDestination == destination
+        else -> true
+    }
+
+    fun finishLocationRequest(request: LocationRequest) {
+        if (request == routeLocationRequest) cancelRouteLocation()
+    }
+
+    private fun cancelRouteLocation() {
+        routeLocationRequest = null
+        quickDestination = null
+    }
+
+    fun onLocation(point: RoutePoint, request: LocationRequest, approximate: Boolean) {
+        if (!isLocationRequestCurrent(request)) return
+        val action = request.action
         userLocation = point
         positionIsApproximate = approximate
         initialLocation = InitialLocation.READY
@@ -340,7 +389,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         } else if (action == LocationAction.ROUTE_START) {
             setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
         } else if (action == LocationAction.QUICK_ROUTE) {
-            if (quickDestination != null && quickDestination == destination && start == null && panel == null && picking == null) {
+            if (start == null && panel == null && picking == null) {
                 setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
                 compareRoutes()
             }
@@ -381,9 +430,15 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun compareRoutes() {
+        if (awaitingRouteLocation) return
         val origin = start ?: return
         val target = destination ?: return
         val data = repository ?: return
+        message = null
+        if (origin.point == target.point) {
+            routeError = "출발지와 목적지가 같아요. 다른 장소를 선택해 주세요."
+            return
+        }
         if (!data.coverageContains(origin.point.latitude, origin.point.longitude) ||
             !data.coverageContains(target.point.latitude, target.point.longitude)
         ) {
@@ -392,35 +447,55 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         }
         clearResults()
         showingRouteResults = true
-        routeBusy = true
+        routeProgress = if (graphLoad?.isCompleted == true) RouteProgress.CALCULATING else RouteProgress.LOADING_GRAPH
         val generation = routeGeneration
         routingJob = viewModelScope.launch {
             try {
-                val engine = router ?: runInterruptible(Dispatchers.IO) {
-                    getApplication<Application>().assets.open(RouteRouter.ASSET_NAME).use(RouteRouter::load)
-                }.also { router = it }
+                val engine = loadRouteGraph().await()
+                if (generation != routeGeneration) return@launch
+                routeProgress = RouteProgress.CALCULATING
                 val result = runInterruptible(Dispatchers.Default) {
                     engine.routes(origin.point, target.point, data.all.map {
                         RouteFacility(it.id, it.latitude, it.longitude)
                     })
                 }
+                if (generation != routeGeneration) return@launch
                 routes = result
                 if (result == null) {
                     routeError = "연결된 도보 경로를 찾지 못했어요. 출발지나 목적지를 가까운 보행로로 옮겨 보세요."
-                } else {
-                    cameraRequest = CameraRequest(
-                        result.standard.points + result.alternative?.points.orEmpty(),
-                    )
+                } else if (tab == MainTab.ROUTE && showingRouteResults) {
+                    fitRouteResults()
                 }
             } catch (error: java.io.IOException) {
-                routeError = "도보 데이터를 열 수 없어요. 다시 시도해 주세요."
+                if (generation == routeGeneration) routeError = "도보 데이터를 열 수 없어요. 다시 시도해 주세요."
             } catch (error: IllegalArgumentException) {
-                routeError = "도보 경로를 계산할 수 없어요. 다른 출발지나 목적지를 선택해 주세요."
+                if (generation == routeGeneration) routeError = "도보 경로를 계산할 수 없어요. 다른 출발지나 목적지를 선택해 주세요."
             } finally {
-                if (generation == routeGeneration) routeBusy = false
+                if (generation == routeGeneration) routeProgress = null
             }
         }
     }
+
+    private fun fitRouteResults() {
+        val result = routes ?: return
+        val points = if (useAlternative && result.alternative != null) result.alternative.points
+            else result.standard.points + result.alternative?.points.orEmpty()
+        cameraRequest = CameraRequest(points)
+    }
+
+    private fun loadRouteGraph(): Deferred<RouteRouter> = graphLoad ?: viewModelScope.async(start = CoroutineStart.LAZY) {
+        try {
+            runInterruptible(Dispatchers.IO) {
+                getApplication<Application>().assets.open(RouteRouter.ASSET_NAME).use(RouteRouter::load)
+            }
+        } catch (error: IOException) {
+            graphLoad = null
+            throw error
+        } catch (error: IllegalArgumentException) {
+            graphLoad = null
+            throw IOException("Invalid pedestrian graph", error)
+        }
+    }.also { graphLoad = it }
 
     fun openHelp() {
         helpReturnPanel = panel
@@ -439,7 +514,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     private fun clearResults() {
         routeGeneration++
         routingJob?.cancel()
-        routeBusy = false
+        routeProgress = null
         showingRouteResults = false
         routes = null
         useAlternative = false
@@ -455,7 +530,7 @@ internal fun Facility.point() = RoutePoint(latitude, longitude)
 
 internal fun Facility.asPlace() = Place(name, point(), address, this)
 
-private fun NamedPlace.asPlace() = Place(name, RoutePoint(latitude, longitude), address.ifBlank { type.label })
+private fun NamedPlace.asPlace() = Place(name, RoutePoint(latitude, longitude), address, category = type.label)
 
 internal fun distanceMeters(a: RoutePoint, b: RoutePoint): Int {
     val dy = (a.latitude - b.latitude) * 111_195

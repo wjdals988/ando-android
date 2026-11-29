@@ -43,7 +43,7 @@ private val BrandInk = Color(0xFF344AA5)
 private val BrandWash = Color(0xFFE1E7FF)
 
 internal enum class Glyph {
-    Search, Location, Layers, Route, Share, Phone, Close, Arrow, Plus, Minus,
+    Search, Location, Layers, Route, Share, Phone, Close, Arrow, Plus, Minus, Refresh,
     Camera, Light, Police, Bell, SafePlace, Info, Pin, Check, Back, Map, More, History,
 }
 
@@ -326,6 +326,10 @@ private fun drawGlyph(canvas: Canvas, glyph: Glyph, argb: Int) {
             line(12f, 5f, 12f, 19f)
         }
         Glyph.Minus -> line(5f, 12f, 19f, 12f)
+        Glyph.Refresh -> {
+            canvas.drawArc(4.4f, 4.4f, 19.6f, 19.6f, 38f, 302f, false, paint)
+            line(19.2f, 5f, 19.2f, 9.4f, 14.8f, 9.4f)
+        }
         Glyph.Camera -> {
             rect(3f, 6.5f, 15f, 17.5f)
             line(15f, 10f, 21f, 7.5f, 21f, 16.5f, 15f, 14f)

@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,12 +34,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -44,11 +49,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -126,7 +132,12 @@ internal fun ExploreScreen(
     }
 
     val colors = MaterialTheme.colorScheme
-    val openRoute: () -> Unit = { if (model.routeToSelected()) locate(LocationAction.QUICK_ROUTE) }
+    val canRouteToPlace = repo != null && !model.locationBusy
+    val openRoute: () -> Unit = {
+        if (model.repository != null && !model.locationBusy && model.routeToSelected()) {
+            locate(LocationAction.QUICK_ROUTE)
+        }
+    }
     val mapVisible = tab == MainTab.MAP || picking != null || routeResults
     val selectTab: (MainTab) -> Unit = { destination ->
         if (destination == MainTab.MORE && tab == MainTab.MORE) settingsPage = SettingsPage.HOME
@@ -172,7 +183,7 @@ internal fun ExploreScreen(
             } else if (selectedPlace != null) {
                 SelectedPlaceDock(
                     place = selectedPlace, modifier = modifier,
-                    canRoute = repo != null && !model.locationBusy,
+                    canRoute = canRouteToPlace, locationBusy = model.locationBusy,
                     onClose = model::clearSelectedPlace, onRoute = openRoute,
                     onDetails = { model.panel = Panel.DETAIL }, onHelp = model::openHelp,
                 )
@@ -271,7 +282,9 @@ internal fun ExploreScreen(
                 Box(Modifier.heightIn(max = panelMaxHeight).fillMaxWidth()) {
                     when (panel) {
                         Panel.NEARBY -> NearbySheet(nearby, anyPosition, model)
-                        Panel.DETAIL -> model.selectedPlace?.facility?.let { FacilitySheet(it, openRoute) }
+                        Panel.DETAIL -> model.selectedPlace?.facility?.let {
+                            FacilitySheet(it, canRouteToPlace, model.locationBusy, openRoute)
+                        }
                         Panel.SEARCH -> SearchSheet(model)
                         Panel.HELP -> HelpSheet(dial, model::backFromPanel, model.message)
                         Panel.FILTERS -> FilterSheet(model)
@@ -304,7 +317,8 @@ private fun MapPane(
     val viewport = model.viewport
     val colors = MaterialTheme.colorScheme
     val filters = model.filters
-    var keyboardFocus by remember { mutableStateOf(false) }
+    var mapHasFocus by remember { mutableStateOf(false) }
+    val keyboardMode = LocalInputModeManager.current.inputMode == InputMode.Keyboard
     val nudgeActions = listOf(
         CustomAccessibilityAction("지도 북쪽으로 이동") { model.nudgeMap(0.25, 0.0) },
         CustomAccessibilityAction("지도 남쪽으로 이동") { model.nudgeMap(-0.25, 0.0) },
@@ -313,7 +327,9 @@ private fun MapPane(
     )
     BoxWithConstraints(modifier.background(if (nightMap) MapNightPaper else MapDayPaper)) {
         val largerText = LocalDensity.current.fontScale > 1.5f
-        val compactControls = largerText || maxHeight < 245.dp
+        val canReconnect = basemap == BasemapState.UNAVAILABLE
+        val compactControls = model.picking != null || largerText ||
+            maxHeight < (if (canReconnect) 340.dp else 270.dp)
         key(map) {
             AndroidView(
                 factory = { map.view }, modifier = Modifier.fillMaxSize(),
@@ -336,9 +352,9 @@ private fun MapPane(
                         else -> false
                     }
                 }
-                .onFocusChanged { keyboardFocus = it.isFocused }
+                .onFocusChanged { mapHasFocus = it.isFocused }
                 .focusable()
-                .then(if (keyboardFocus) Modifier.border(2.dp, colors.primary) else Modifier),
+                .then(if (mapHasFocus && keyboardMode) Modifier.border(2.dp, colors.primary) else Modifier),
         )
 
         Column(
@@ -346,48 +362,41 @@ private fun MapPane(
             verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             if (showSearch) MapSearchActions(model)
-            Column(Modifier.padding(end = 56.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(end = if (compactControls) 0.dp else 56.dp)) {
                 val initial = model.initialLocation
-                val locationMessage = showSearch && initial in setOf(
-                    InitialLocation.PERMISSION, InitialLocation.FIXING, InitialLocation.DENIED, InitialLocation.UNAVAILABLE,
-                )
+                val offlineLabel = if (canReconnect) "오프라인 · " else ""
                 when {
+                    basemap == BasemapState.LOADING -> MapMessage("배경 지도 불러오는 중…")
+                    outside -> MapMessage("시설과 도보 경로는 서울에서 제공해요", "서울 보기", model::moveToCity)
                     showSearch && (initial == InitialLocation.PERMISSION || initial == InitialLocation.FIXING) ->
-                        MapMessage("현재 위치 확인 중…")
+                        MapMessage("${offlineLabel}위치 확인 중…")
                     showSearch && initial == InitialLocation.DENIED ->
-                        MapMessage(if (largerText) "위치 권한" else "위치 권한이 필요해요", "권한 설정") {
+                        MapMessage("${offlineLabel}위치 권한", "권한 설정") {
                             locate(LocationAction.CENTER)
                         }
                     showSearch && initial == InitialLocation.UNAVAILABLE ->
-                        MapMessage(if (largerText) "위치 미확인" else "현재 위치를 찾지 못했어요", "재시도") {
+                        MapMessage("${offlineLabel}위치 미확인", "재시도") {
                             locate(LocationAction.CENTER)
                         }
-                    outside -> MapMessage("시설과 도보 경로는 서울에서 제공해요", "서울 보기", model::moveToCity)
                     model.datasetError -> MapMessage("시설 정보를 열 수 없어요", "다시 시도", model::loadFacilities)
                     model.repository == null -> MapMessage("시설 정보 불러오는 중…")
                     viewport != null && viewport.zoom < FACILITY_ZOOM && filters.isNotEmpty() ->
                         MapMessage("확대하면 시설이 표시돼요")
-                    basemap == BasemapState.LOADING -> MapMessage("배경 지도 불러오는 중…")
-                }
-                if (basemap == BasemapState.UNAVAILABLE && (!largerText || (!locationMessage && !outside && !model.datasetError))) {
-                    val offline = when {
-                        outside -> "배경 지도 연결 끊김"
-                        largerText -> "오프라인"
-                        else -> "서울 오프라인 지도"
-                    }
-                    MapMessage(offline, if (largerText) "연결" else "다시 연결", map::retryStyle)
+                    canReconnect -> MapMessage("서울 오프라인 지도")
                 }
             }
         }
 
-        MapControls(
-            model = model, map = map, locate = locate, compact = compactControls,
-            modifier = if (compactControls) {
-                Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (model.picking == null) 47.dp else 96.dp)
-            } else {
-                Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)
-            },
-        )
+        if (model.picking == null) {
+            MapControls(
+                model = model, map = map, locate = locate, compact = compactControls, canReconnect = canReconnect,
+                modifier = if (compactControls) {
+                    Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 47.dp)
+                } else {
+                    Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)
+                },
+            )
+        }
         map.attribution?.let { attribution ->
             Text(
                 if (basemap == BasemapState.UNAVAILABLE) "© OpenStreetMap" else attribution,
@@ -400,11 +409,19 @@ private fun MapPane(
         if (model.picking != null) {
             val pin = remember { positionMarkerBitmap(PositionMarker.FOCUS, 84).asImageBitmap() }
             Image(pin, contentDescription = null, modifier = Modifier.align(Alignment.Center).offset(y = (-13).dp).size(28.dp))
-            Button(
-                onClick = { viewport?.center?.let { model.onMapTap(it, null) } },
-                enabled = viewport != null,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 42.dp),
-            ) { Text("지도 중심을 선택") }
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 42.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                MapControls(
+                    model = model, map = map, locate = locate, compact = true, canReconnect = canReconnect,
+                    modifier = Modifier.align(Alignment.End),
+                )
+                Button(
+                    onClick = { viewport?.center?.let { model.onMapTap(it, null) } },
+                    enabled = viewport != null, modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text("지도 중심을 선택") }
+            }
         } else {
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp))
         }
@@ -494,18 +511,21 @@ private fun FilterSheet(model: ExploreModel) {
     val colors = MaterialTheme.colorScheme
     LazyColumn(contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 20.dp)) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    SheetHeading("시설 필터", "지도에 표시할 시설을 고르세요.")
+            SheetHeading("시설 필터", "지도에 표시할 시설을 고르세요.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = model::allFilters, enabled = model.filters.size < FacilityType.entries.size) {
+                    Text("전체 표시")
                 }
-                TextButton(onClick = model::allFilters) { Text("전체 선택") }
+                TextButton(onClick = model::clearFilters, enabled = model.filters.isNotEmpty()) {
+                    Text("전체 숨기기")
+                }
             }
         }
         items(FacilityType.entries, key = { it.name }) { type ->
             val active = type in model.filters
             Surface(
-                onClick = { model.toggle(type) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).semantics { selected = active },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .toggleable(value = active, role = Role.Checkbox) { model.toggle(type) },
             ) {
                 Row(
                     Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -567,6 +587,7 @@ private fun MapControls(
     map: MapSurface,
     locate: (LocationAction) -> Unit,
     compact: Boolean,
+    canReconnect: Boolean,
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -606,15 +627,20 @@ private fun MapControls(
             }
         }
     }
+    val reconnect: @Composable () -> Unit = {
+        if (canReconnect) MapButton("서울 오프라인 지도. 배경 지도 다시 연결", Glyph.Refresh, onClick = map::retryStyle)
+    }
     if (compact) {
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             center()
             zoom()
+            reconnect()
         }
     } else {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             center()
             zoom()
+            reconnect()
         }
     }
 }
@@ -717,6 +743,7 @@ private fun ActionDock(
 private fun SelectedPlaceDock(
     place: Place,
     canRoute: Boolean,
+    locationBusy: Boolean,
     onClose: () -> Unit,
     onRoute: () -> Unit,
     onDetails: () -> Unit,
@@ -728,16 +755,16 @@ private fun SelectedPlaceDock(
     Surface(modifier = modifier, color = colors.surface) {
         Column(Modifier.fillMaxWidth()) {
             HorizontalDivider(color = colors.outlineVariant)
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.padding(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
+                Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(36.dp).background(type?.tint ?: colors.primaryContainer, RoundedCornerShape(11.dp)),
                         contentAlignment = Alignment.Center) {
                         Mark(type?.glyph ?: Glyph.Pin, if (type != null) Navy else colors.onPrimaryContainer, size = 20.dp)
                     }
-                    Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                    Column(Modifier.padding(start = 10.dp).weight(1f).verticalScroll(rememberScrollState())) {
                         Text(place.name, style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val detail = place.subtitle.ifBlank { type?.label.orEmpty() }
+                        val detail = place.detailLabel()
                         if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -750,7 +777,7 @@ private fun SelectedPlaceDock(
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp)) {
                         Mark(Glyph.Route, if (canRoute) colors.onPrimary else colors.onSurfaceVariant, size = 19.dp)
                         Spacer(Modifier.width(7.dp))
-                        Text("내 위치에서 경로")
+                        Text(if (locationBusy) "위치 확인 중…" else "내 위치에서 경로")
                     }
                     EmergencyButton(onHelp)
                 }
@@ -790,7 +817,7 @@ private fun NearbySheet(facilities: List<Facility>, center: RoutePoint, model: E
             SheetHeading("주변 시설", "지도 중심에서 1.5 km 이내, 가까운 순서")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 FilterChip(selected = typeName == null, onClick = { typeName = null },
-                    label = { Text("지도 필터") }, modifier = Modifier.heightIn(min = 48.dp))
+                    label = { Text("지도에 표시 중") }, modifier = Modifier.heightIn(min = 48.dp))
                 for (type in FacilityType.entries) {
                     FilterChip(
                         selected = typeName == type.name, onClick = { typeName = type.name },
@@ -804,10 +831,18 @@ private fun NearbySheet(facilities: List<Facility>, center: RoutePoint, model: E
         if (listed.isEmpty()) {
             item {
                 Text(
-                    if (model.repository == null) "시설 정보를 불러오는 중…"
-                    else "이 범위에 해당 시설이 없어요. 다른 유형을 고르거나 지도를 옮겨 보세요.",
-                    Modifier.padding(vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    when {
+                        model.datasetError -> "시설 정보를 열 수 없어요."
+                        model.repository == null -> "시설 정보를 불러오는 중…"
+                        typeName == null && model.filters.isEmpty() -> "지도에 표시할 시설을 고르세요."
+                        else -> "이 범위에 해당 시설이 없어요. 다른 유형을 고르거나 지도를 옮겨 보세요."
+                    },
+                    Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 )
+                if (model.datasetError) TextButton(onClick = model::loadFacilities) { Text("다시 불러오기") }
+                else if (typeName == null && model.filters.isEmpty()) {
+                    TextButton(onClick = model::allFilters) { Text("전체 표시") }
+                }
             }
         }
         items(listed, key = { it.id }) { facility ->
@@ -822,7 +857,7 @@ private fun NearbySheet(facilities: List<Facility>, center: RoutePoint, model: E
 }
 
 @Composable
-private fun FacilitySheet(facility: Facility, onRoute: () -> Unit) {
+private fun FacilitySheet(facility: Facility, canRoute: Boolean, locationBusy: Boolean, onRoute: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 19.dp)) {
         Surface(color = facility.type.tint, contentColor = Navy, shape = CircleShape) {
@@ -845,66 +880,89 @@ private fun FacilitySheet(facility: Facility, onRoute: () -> Unit) {
             else "점등이나 운영 상태는 현장에서 확인해 주세요.",
             Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
         )
-        Button(onClick = onRoute, modifier = Modifier.fillMaxWidth().padding(vertical = 17.dp)) {
-            Mark(Glyph.Route, scheme.onPrimary, size = 19.dp)
+        Button(onClick = onRoute, enabled = canRoute, modifier = Modifier.fillMaxWidth().padding(vertical = 17.dp)) {
+            Mark(Glyph.Route, if (canRoute) scheme.onPrimary else scheme.onSurfaceVariant, size = 19.dp)
             Spacer(Modifier.width(8.dp))
-            Text("내 위치에서 경로")
+            Text(if (locationBusy) "위치 확인 중…" else "내 위치에서 경로")
         }
     }
 }
 
+private fun Place.detailLabel(): String = listOf(category.ifBlank { facility?.type?.label.orEmpty() }, subtitle)
+    .filter(String::isNotBlank).distinct().joinToString(", ")
+
 @Composable
 private fun SearchSheet(model: ExploreModel) {
+    val colors = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     val center = model.viewport?.center ?: CITY_CENTER
+    val endpoint = model.searchEndpoint
+    val queryIsBlank = model.searchText.isBlank()
+    val results = model.searchResults
     LaunchedEffect(focus) { focus.requestFocus() }
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-        SheetHeading(model.searchEndpoint?.let { "${it.title} 검색" } ?: "장소 검색")
+        SheetHeading(endpoint?.let { "${it.title} 검색" } ?: "장소 검색")
         OutlinedTextField(
             value = model.searchText,
             onValueChange = model::search,
-            label = { Text("상호, 역, 시설 이름 또는 주소") },
-            leadingIcon = { Mark(Glyph.Search, MaterialTheme.colorScheme.onSurfaceVariant) },
-            trailingIcon = if (model.searchText.isBlank()) null else {
-                { GlyphButton("검색어 지우기", Glyph.Close, MaterialTheme.colorScheme.onSurfaceVariant) { model.search("") } }
+            label = { Text("장소 이름 또는 주소") },
+            leadingIcon = { Mark(Glyph.Search, colors.onSurfaceVariant) },
+            trailingIcon = if (queryIsBlank) null else {
+                { GlyphButton("검색어 지우기", Glyph.Close, colors.onSurfaceVariant) { model.search("") } }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
             singleLine = true,
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
-        val endpoint = model.searchEndpoint
-        if (endpoint != null) {
-            TextButton(onClick = { model.beginMapPick(endpoint) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Mark(Glyph.Pin, MaterialTheme.colorScheme.primary, size = 17.dp)
-                Spacer(Modifier.width(8.dp))
-                Text("지도에서 ${endpoint.title} 선택")
+        LazyColumn(
+            Modifier.weight(1f, fill = false).fillMaxWidth(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
+        ) {
+            when {
+                model.datasetError -> item {
+                    InlineMessage("검색 데이터를 열 수 없어요.")
+                    TextButton(onClick = model::loadFacilities) { Text("다시 불러오기") }
+                }
+                queryIsBlank -> item {
+                    Text("서울의 장소 이름이나 주소로 검색해 보세요.", Modifier.padding(vertical = 7.dp),
+                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
+                model.searching -> item {
+                    Text("장소 검색 중…", Modifier.padding(vertical = 7.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                }
+                results.isEmpty() -> item {
+                    Text("검색 결과가 없어요. 검색어를 줄이거나 지도에서 선택해 주세요.",
+                        Modifier.padding(vertical = 7.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                else -> item {
+                    Text("지도 중심 기준 직선거리", color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 4.dp))
+                }
             }
-        }
-        if (model.searchText.isBlank()) {
-            Text("서울의 장소 이름이나 주소로 검색해 보세요.", Modifier.padding(vertical = 14.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        } else if (model.searching && !model.datasetError) {
-            Text("시설과 장소 검색 중…", Modifier.padding(vertical = 14.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
-        } else if (model.datasetError) {
-            InlineMessage("검색 데이터를 열 수 없어요. 지도에서 위치를 선택해 주세요.")
-        } else if (model.searchResults.isEmpty()) {
-            Text("검색 결과가 없어요. 이름을 줄이거나 지도에서 직접 선택해 주세요.",
-                Modifier.padding(vertical = 14.dp),
-                style = MaterialTheme.typography.bodyMedium)
-        }
-        LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(model.searchResults, key = { place ->
+            if (endpoint != null || model.datasetError || (!queryIsBlank && !model.searching && results.isEmpty())) {
+                item {
+                    TextButton(onClick = {
+                        keyboard?.hide()
+                        if (endpoint != null) model.beginMapPick(endpoint) else model.backFromPanel()
+                    }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Mark(Glyph.Pin, colors.primary, size = 17.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(endpoint?.let { "지도에서 ${it.title} 선택" } ?: "지도에서 위치 선택")
+                    }
+                }
+            }
+            items(results, key = { place ->
                 place.facility?.id ?: "${place.name}/${place.point.latitude}/${place.point.longitude}"
             }) { place ->
                 val type = place.facility?.type
-                val label = place.subtitle.ifBlank { type?.label.orEmpty() }
-                val distance = "지도 중심에서 ${distanceLabel(distanceMeters(center, place.point).toDouble())}"
-                val subtitle = if (label.isBlank()) distance else "$label / $distance"
-                PlaceRow(place.name, subtitle,
-                    type?.glyph ?: Glyph.Pin, type?.tint ?: Mint) {
+                val distance = distanceLabel(distanceMeters(center, place.point).toDouble())
+                PlaceRow(place.name, place.detailLabel(), type?.glyph ?: Glyph.Pin,
+                    type?.tint ?: colors.primaryContainer, distance = distance) {
+                    keyboard?.hide()
                     model.chooseSearch(place)
                 }
             }
@@ -918,24 +976,35 @@ private fun PlaceRow(
     subtitle: String,
     icon: Glyph,
     tint: Color,
+    distance: String? = null,
     onClick: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val inlineDistance = LocalDensity.current.fontScale <= 1.35f
+    val distanceText: @Composable () -> Unit = {
+        if (distance != null) Text(distance, color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            modifier = Modifier.clearAndSetSemantics { contentDescription = "지도 중심에서 $distance" })
+    }
     Surface(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(38.dp).background(tint, CircleShape), contentAlignment = Alignment.Center) {
-                Mark(icon, Navy, size = 20.dp)
+                Mark(icon, if (icon == Glyph.Pin) colors.onPrimaryContainer else Navy, size = 20.dp)
             }
             Column(Modifier.padding(horizontal = 10.dp).weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
-                if (subtitle.isNotBlank()) Text(
-                    subtitle, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant)
+                if (!inlineDistance) distanceText()
             }
-            Mark(Glyph.Arrow, MaterialTheme.colorScheme.onSurfaceVariant, size = 18.dp)
+            if (inlineDistance && distance != null) {
+                distanceText()
+                Spacer(Modifier.width(6.dp))
+            }
+            Mark(Glyph.Arrow, colors.onSurfaceVariant, size = 18.dp)
         }
     }
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    HorizontalDivider(color = colors.outlineVariant)
 }
 
 @Composable
@@ -969,7 +1038,8 @@ private fun RoutePlanner(model: ExploreModel, locate: (LocationAction) -> Unit) 
             }
             Button(
                 onClick = model::compareRoutes,
-                enabled = model.start != null && model.destination != null && model.repository != null && !model.routeBusy,
+                enabled = model.start != null && model.destination != null && model.repository != null &&
+                    !model.routeBusy && !model.awaitingRouteLocation,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(13.dp),
             ) {
                 Mark(Glyph.Route, if (model.start != null && model.destination != null) colors.onPrimary else colors.onSurfaceVariant,
@@ -1033,6 +1103,7 @@ private fun EndpointField(
 @Composable
 private fun RouteResults(model: ExploreModel, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val progress = model.routeProgress
     Surface(color = colors.surface, modifier = modifier) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -1040,30 +1111,25 @@ private fun RouteResults(model: ExploreModel, modifier: Modifier = Modifier) {
                     Text("경로 비교", style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.semantics { heading() })
                 }
-                TextButton(onClick = model::editRoute) { Text("수정") }
+                TextButton(onClick = model::editRoute) { Text(if (progress != null) "계산 취소" else "수정") }
                 EmergencyButton(model::openHelp)
             }
             Column(
                 Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(top = 3.dp, bottom = 5.dp),
             ) {
-                val start = model.start?.name.orEmpty()
-                val destination = model.destination?.name.orEmpty()
-                if (start.isNotEmpty() && destination.isNotEmpty()) {
-                    Text("출발 $start", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                    Text("도착 $destination", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                    Spacer(Modifier.height(7.dp))
-                }
-                if (model.routeBusy) {
+                if (progress != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 11.dp),
                         trackColor = colors.primaryContainer)
-                    Text("도보 경로 계산 중…", style = MaterialTheme.typography.bodyMedium,
+                    Text(progress.label, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 InlineMessage(model.routeError)
                 model.routes?.let { result ->
                     val alternate = result.alternative
                     val dark = isSystemInDarkTheme()
+                    Text("등록 시설은 경로 25 m 이내 기준", color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 6.dp))
                     val standardCard: @Composable (Modifier) -> Unit = { box ->
                         RouteCard("일반 경로", result.standard, if (dark) StandardRoute else StandardRouteOnPaper,
                             !model.useAlternative, box) { model.selectRoute(false) }
@@ -1074,15 +1140,17 @@ private fun RouteResults(model: ExploreModel, modifier: Modifier = Modifier) {
                                 model.useAlternative, box) { model.selectRoute(true) }
                         }
                     }
-                    if (LocalDensity.current.fontScale > 1.25f || alternate == null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            standardCard(Modifier.fillMaxWidth())
-                            alternateCard(Modifier.fillMaxWidth())
-                        }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            standardCard(Modifier.weight(1f))
-                            alternateCard(Modifier.weight(1f))
+                    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+                        if (LocalDensity.current.fontScale > 1.25f || maxWidth < 330.dp || alternate == null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                standardCard(Modifier.fillMaxWidth())
+                                alternateCard(Modifier.fillMaxWidth())
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                standardCard(Modifier.weight(1f))
+                                alternateCard(Modifier.weight(1f))
+                            }
                         }
                     }
                     if (alternate != null) {
@@ -1108,11 +1176,15 @@ private fun RouteResults(model: ExploreModel, modifier: Modifier = Modifier) {
                         Text("선택한 위치 근처의 보행로에서 출발하는 경로예요.",
                             Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text(
-                        "경로 25 m 이내의 등록 시설 수예요. 현장 상황을 확인해 주세요.",
-                        Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                    )
+                }
+                val start = model.start?.name.orEmpty()
+                val destination = model.destination?.name.orEmpty()
+                if (start.isNotEmpty() && destination.isNotEmpty()) {
+                    Spacer(Modifier.height(7.dp))
+                    Text("출발 $start", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("도착 $destination", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1155,10 +1227,10 @@ private fun RouteCard(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        onClick = onClick, shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(15.dp),
         color = if (active) colors.surfaceVariant else colors.surface,
         border = BorderStroke(if (active) 2.dp else 1.dp, if (active) routeTint else colors.outlineVariant),
-        modifier = modifier.semantics { selected = active },
+        modifier = modifier.heightIn(min = 48.dp).selectable(selected = active, role = Role.RadioButton, onClick = onClick),
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1168,7 +1240,7 @@ private fun RouteCard(
             }
             Text("약 ${numberLabel(path.durationMinutes)}분", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold)
-            Text("${distanceLabel(path.distanceMeters)}, 시설 ${numberLabel(path.facilityCount)}곳",
+            Text("${distanceLabel(path.distanceMeters)}, 등록 시설 ${numberLabel(path.facilityCount)}곳",
                 style = MaterialTheme.typography.bodyMedium)
         }
     }

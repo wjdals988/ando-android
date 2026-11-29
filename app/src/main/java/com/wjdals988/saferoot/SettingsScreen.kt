@@ -25,6 +25,11 @@ internal enum class SettingsPage(val title: String) {
 private data class ReleaseNotes(val version: String, val changes: List<String>)
 
 private val releaseHistory = listOf(
+    ReleaseNotes("1.5.0", listOf(
+        "서울의 실제 보행로를 따라 길이 밝혀지는 새 시작 화면을 만들었어요.",
+        "검색 결과와 지도의 안내를 정리하고, 장소를 고른 상태에서도 112 버튼을 바로 누를 수 있어요.",
+        "도보 지도 준비와 경로 비교를 구분하고, 계산을 취소해도 출발지와 목적지를 유지해요.",
+    )),
     ReleaseNotes("1.4.1", listOf("이름이 같은 가게를 구분할 수 있도록 검색 결과에 지도 중심에서의 거리를 표시해요.")),
     ReleaseNotes("1.4.0", listOf(
         "앱을 처음 열 때 안도 시작 화면을 표시해요.",
@@ -84,7 +89,7 @@ internal fun SettingsContent(
                                     )
                                 }
                             }
-                            MapProviderRow(basemap, naverEnabled, naverFailure)
+                            MapProviderRow(basemap, naverEnabled, naverFailure) { model.openTab(MainTab.MAP) }
                             SettingsHeading("앱 정보", Modifier.padding(top = 12.dp))
                             val update = model.appUpdate
                             SettingsRow(
@@ -212,7 +217,12 @@ private fun SettingsRow(title: String, detail: String, glyph: Glyph, hasUpdate: 
 }
 
 @Composable
-private fun MapProviderRow(basemap: BasemapState, naverEnabled: Boolean, failure: NaverMapFailure?) {
+private fun MapProviderRow(
+    basemap: BasemapState,
+    naverEnabled: Boolean,
+    failure: NaverMapFailure?,
+    openMap: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val provider = when {
         naverEnabled -> if (basemap == BasemapState.ONLINE) "네이버 지도 사용 중" else "네이버 지도 연결 중…"
@@ -235,6 +245,7 @@ private fun MapProviderRow(basemap: BasemapState, naverEnabled: Boolean, failure
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (status != null) Text(status, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(top = 3.dp))
+        if (basemap == BasemapState.LOADING) TextButton(onClick = openMap) { Text("지도에서 연결 확인") }
     }
     HorizontalDivider(color = colors.outlineVariant)
 }

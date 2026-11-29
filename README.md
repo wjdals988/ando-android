@@ -1,28 +1,48 @@
-# 안도
+<p align="center">
+  <img src="docs/play-icon.png" width="88" height="88" alt="안도 앱 아이콘">
+</p>
 
-서울의 CCTV, 가로등·보안등, 경찰관서, 안심벨, 안심지킴이집을 지도에서 찾아보는 Android 앱입니다. 출발지와 목적지를 고르면 일반 도보 경로와 등록 시설을 더 많이 지나는 대안을 예상 시간, 거리, 주변 시설 수로 비교합니다.
+<h1 align="center">안도</h1>
+<p align="center"><strong>서울의 안전시설을 살펴보고, 걸어갈 길을 고르세요.</strong></p>
+<p align="center">
+  <a href="https://github.com/wjdals988/ando-android/releases/latest"><strong>최신 APK 받기</strong></a>
+  · <a href="#사용-방법">사용 방법</a>
+  · <a href="#개발">개발</a>
+</p>
+<p align="center">Android 8.0 이상 · 서울 전역 · 로그인 없이 사용</p>
 
-## Android에서 실행
+<p align="center">
+  <img src="docs/screenshots/ando-start.webp" width="265" alt="안도 시작 화면. 남색 서울 지도 위로 연보라 도보 경로가 이어지고 끝점에 주황 불빛이 켜진다.">
+  <img src="docs/screenshots/ando-map.webp" width="265" alt="안도의 밝은 서울 지도. 장소명과 시설 핀, 내 위치 버튼, 지도·경로·더보기 탭이 표시된다.">
+</p>
 
-Android 8.0(API 26) 이상에서 실행합니다. 개발에는 JDK 17과 Android SDK 36이 필요합니다.
+## 사용 방법
+
+| 탭 | 할 수 있는 일 |
+| --- | --- |
+| **지도** | 장소를 검색하거나 지도에서 고르세요. CCTV, 가로등·보안등, 경찰관서, 안심벨, 안심지킴이집을 유형별로 켜고 끌 수 있어요. 위치 권한을 허용하면 시작할 때 내 위치로 이동합니다. |
+| **경로** | 출발지와 목적지를 정하거나, 지도에서 장소를 골라 **내 위치에서 경로**를 누르세요. 일반 도보 경로와 등록 시설을 더 많이 지나는 후보가 있으면 예상 시간·거리·시설 수를 나란히 볼 수 있어요. |
+| **더보기** | 지도 연결 상태와 설치 버전의 변경 내역을 볼 수 있어요. **앱 버전**에 빨간 점이 표시되면 새 APK를 열 수 있습니다. |
+
+**설치** · 최신 릴리스의 **Assets**에서 `ando-버전.apk`를 내려받아 Android에서 열면 됩니다. 이미 안도가 설치되어 있으면 같은 앱에 업데이트를 설치합니다. [GitHub Releases](https://github.com/wjdals988/ando-android/releases/latest)
+
+**공유와 도움** · 지도에서 **내 위치 공유**를 누르면 Android 공유 메뉴가 열립니다. **112**는 시스템 전화 앱에 번호를 띄웁니다. [개인정보처리방침](docs/privacy.md)
+
+## 데이터와 지도
+
+- **시설 42,686곳과 장소명 77,570건**을 기기에 포함합니다. 지도 연결이 끊겨도 서울 내장 지도, 장소 검색, 도보 경로를 이용할 수 있어요. [시설 데이터 출처](docs/facility-data.md)
+- 경로의 **등록 시설 수**는 보행로에서 25m 이내인 시설을 집계합니다. 시설 이용 여부와 가로등 점등 상태는 현장에서 확인하세요. [경로 비교 기준](docs/routing.md)
+- 기본 배경 지도는 **OpenFreeMap**입니다. NAVER Cloud Client ID를 설정한 별도 빌드에서는 네이버 지도를 사용할 수 있어요. [지도 구성](docs/release.md#네이버-지도-연결) · [OpenStreetMap 저작권](https://www.openstreetmap.org/copyright)
+
+## 개발
+
+Kotlin · Jetpack Compose · Android SDK 36. 빌드에는 JDK 17과 Android SDK Platform 36, Build Tools 36.0.0이 필요합니다.
 
 ```sh
+git clone https://github.com/wjdals988/ando-android.git
+cd ando-android
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-위치 권한을 허용하면 첫 화면을 현재 위치로 이동합니다. 지도에서 장소를 누르거나 검색한 뒤 **내 위치에서 경로**를 선택하면 두 도보 경로를 비교합니다. 경로 탭에서 출발지와 목적지를 직접 고를 수도 있습니다. 더보기에서 지도 연결 상태와 설치 버전의 변경 내역을 확인합니다. 새 버전은 앱 버전에서 GitHub의 APK로 열 수 있습니다.
-
-시설 검색과 도보 경로 계산에는 내장 데이터를 사용합니다. 배경 지도는 OpenFreeMap으로 제공하고, 인증값이 설정된 빌드에서는 네이버 지도를 사용합니다. 온라인 타일을 열 수 없을 때는 서울 오프라인 지도, 시설 목록, 검색과 경로 계산을 사용할 수 있습니다.
-
-## 원본과 데이터
-
-- [2016년 SAFE ROOT 기획 분석](docs/capstone-analysis.md)
-- [시설 데이터의 출처, 지원 범위 및 갱신](docs/facility-data.md)
-- [도보 경로 산정 방식과 보행망 갱신](docs/routing.md)
-- [개인정보처리방침](docs/privacy.md)
-- [1.1 디자인 검토](docs/design-review-1.1.md)
-- [1.2 디자인 검토](docs/design-review-1.2.md)
-- [Android 배포 절차와 검증 항목](docs/release.md)
-
-OpenStreetMap 기여자 데이터는 [ODbL 1.0](https://www.openstreetmap.org/copyright) 조건을 따릅니다. 배경 지도는 OpenFreeMap과 OpenMapTiles를 사용하고, 지자체 시설 데이터는 시설 출처 문서에 표기된 조건을 따릅니다.
+[1.5 사용성 점검표](docs/design-review-1.5.md) · [Android 빌드와 배포](docs/release.md) · [2016년 SAFE ROOT 기획 분석](docs/capstone-analysis.md)

@@ -28,9 +28,6 @@ import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.lifecycleScope
 import com.wjdals988.saferoot.routing.RoutePoint
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -46,7 +43,7 @@ import kotlin.coroutines.resumeWithException
 class MainActivity : ComponentActivity() {
     private val model: ExploreModel by viewModels()
     private var surface by mutableStateOf<MapSurface?>(null)
-    private var pendingLocation: LocationAction? = null
+    private var pendingLocation: LocationRequest? = null
     private var locationJob: Job? = null
     private var showingIntro by mutableStateOf(false)
     private var usingNaver by mutableStateOf(false)
@@ -56,25 +53,26 @@ class MainActivity : ComponentActivity() {
         get() = getString(R.string.location_settings_hint, getString(R.string.app_name))
 
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        val action = pendingLocation ?: return@registerForActivityResult
+        val request = pendingLocation ?: return@registerForActivityResult
         pendingLocation = null
+        if (!model.isLocationRequestCurrent(request)) return@registerForActivityResult
         if (hasLocationPermission()) {
-            locate(action)
+            locate(request)
         } else {
-            if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
+            if (request.action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
             else model.message = "위치 권한을 허용하거나 지도에서 위치를 선택해 주세요."
+            model.finishLocationRequest(request)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-        )
         showingIntro = savedInstanceState == null && !introShownInProcess
         introShownInProcess = true
-        pendingLocation = savedInstanceState?.getString("locationAction")?.let(LocationAction::valueOf)
+        applySystemBarStyle()
+        pendingLocation = savedInstanceState?.getString("locationAction")?.let { name ->
+            LocationRequest(LocationAction.valueOf(name), savedInstanceState.getInt("locationRouteRevision").takeUnless { it == 0 })
+        }
         val clientId = BuildConfig.NAVER_MAP_CLIENT_ID
         if (clientId.isNotBlank() && savedInstanceState?.getInt("naverBuild") == BuildConfig.VERSION_CODE) {
             val previousFailure = savedInstanceState.getString("naverFailure")
@@ -135,7 +133,10 @@ class MainActivity : ComponentActivity() {
         if (resumed) previous.onPause()
         if (started) previous.onStop()
         val replacement = createOpenMap(null, null)
-        model.restoreViewport(model.viewport)
+        val cameraRequest = model.cameraRequest
+        if (cameraRequest == null || cameraRequest.id == previous.appliedCameraRequest) {
+            model.restoreViewport(model.viewport)
+        }
         surface = replacement
         previous.destroy()
         if (started) replacement.onStart()
@@ -159,9 +160,16 @@ class MainActivity : ComponentActivity() {
 
     private fun finishIntro() {
         showingIntro = false
+        applySystemBarStyle()
         window.decorView.postOnAnimation {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) requestInitialLocation()
         }
+    }
+
+    private fun applySystemBarStyle() {
+        val transparent = android.graphics.Color.TRANSPARENT
+        val style = if (showingIntro) SystemBarStyle.dark(transparent) else SystemBarStyle.auto(transparent, transparent)
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
     private fun requestInitialLocation() {
@@ -169,7 +177,7 @@ class MainActivity : ComponentActivity() {
         when {
             model.initialLocation == InitialLocation.WAITING -> requestLocation(LocationAction.INITIAL)
             model.initialLocation == InitialLocation.DENIED && hasLocationPermission() ->
-                locate(LocationAction.INITIAL)
+                locate(model.beginLocationRequest(LocationAction.INITIAL))
         }
     }
 
@@ -179,7 +187,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        showingIntro = false
+        if (showingIntro) {
+            showingIntro = false
+            applySystemBarStyle()
+        }
         locationJob?.cancel()
         surface?.onStop()
         super.onStop()
@@ -199,7 +210,8 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         surface?.onSaveInstanceState(outState)
-        outState.putString("locationAction", pendingLocation?.name)
+        outState.putString("locationAction", pendingLocation?.action?.name)
+        pendingLocation?.routeRevision?.let { outState.putInt("locationRouteRevision", it) }
         outState.putBoolean("naverActive", usingNaver)
         outState.putInt("naverBuild", BuildConfig.VERSION_CODE)
         outState.putString("naverFailure", naverFailure?.name)
@@ -209,7 +221,7 @@ class MainActivity : ComponentActivity() {
     private fun requestLocation(action: LocationAction) {
         if (model.locationBusy || pendingLocation != null) return
         if (hasLocationPermission()) {
-            locate(action)
+            locate(model.beginLocationRequest(action))
             return
         }
         val prompted = locationPreferences.getBoolean("asked", false)
@@ -229,14 +241,16 @@ class MainActivity : ComponentActivity() {
         }
         locationPreferences.edit().putBoolean("asked", true).apply()
         if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.PERMISSION
-        pendingLocation = action
+        pendingLocation = model.beginLocationRequest(action)
         askPermission.launch(arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
         ))
     }
 
-    private fun locate(action: LocationAction) {
+    private fun locate(request: LocationRequest) {
+        if (!model.isLocationRequestCurrent(request)) return
+        val action = request.action
         model.locationBusy = true
         if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.FIXING
         locationJob = lifecycleScope.launch {
@@ -244,22 +258,26 @@ class MainActivity : ComponentActivity() {
                 val location = withTimeoutOrNull(9_500) {
                     currentLocation(quick = action == LocationAction.INITIAL || action == LocationAction.CENTER)
                 }
+                if (!model.isLocationRequestCurrent(request)) return@launch
                 if (location == null) {
                     if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.UNAVAILABLE
                     else model.message = "현재 위치를 찾지 못했어요. 위치 설정을 확인하거나 지도에서 골라 주세요."
                     return@launch
                 }
                 val point = RoutePoint(location.latitude, location.longitude)
-                val approximate = !hasFineLocation() || (location.hasAccuracy() && location.accuracy > 100f)
-                model.onLocation(point, action, approximate)
+                val approximate = !hasFineLocation() || locationAccuracy(location) > 100f
+                model.onLocation(point, request, approximate)
                 if (action == LocationAction.SHARE) shareLocation(point, approximate)
             } catch (_: SecurityException) {
-                if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
-                else model.message = locationSettingsHint
+                if (model.isLocationRequestCurrent(request)) {
+                    if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
+                    else model.message = locationSettingsHint
+                }
             } finally {
                 if (action == LocationAction.INITIAL && model.initialLocation == InitialLocation.FIXING) {
                     model.initialLocation = InitialLocation.WAITING
                 }
+                model.finishLocationRequest(request)
                 model.locationBusy = false
             }
         }
@@ -271,35 +289,35 @@ class MainActivity : ComponentActivity() {
         val fusedProvider = if (android.os.Build.VERSION.SDK_INT >= 31) {
             LocationManager.FUSED_PROVIDER.takeIf { it in enabled }
         } else null
+        val preciseLocationAllowed = hasFineLocation()
         val providers = listOfNotNull(
-            LocationManager.GPS_PROVIDER.takeIf { hasFineLocation() && it in enabled },
+            LocationManager.GPS_PROVIDER.takeIf { preciseLocationAllowed && it in enabled },
             LocationManager.NETWORK_PROVIDER.takeIf { it in enabled },
             fusedProvider,
         )
-        val cached = providers.mapNotNull { lastLocation(manager, it) }.minByOrNull {
-            if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE
-        }
-        if (cached != null && (quick || !hasFineLocation() || cached.accuracy <= 100f)) return cached
+        val acceptApproximate = quick || !preciseLocationAllowed
+        val cached = providers.mapNotNull { lastLocation(manager, it) }.minByOrNull(::locationAccuracy)
+        if (cached != null && (acceptApproximate || locationAccuracy(cached) <= 100f)) return cached
         if (providers.isEmpty()) return cached
-        if (quick || providers.size == 1) {
-            return channelFlow {
-                for (provider in providers) launch {
-                    withTimeoutOrNull(8_500) { providerLocation(manager, provider) }?.let { send(it) }
+        var best = cached
+        return channelFlow {
+            for (provider in providers) launch {
+                val timeout = when {
+                    acceptApproximate || providers.size == 1 -> 8_500L
+                    provider == LocationManager.GPS_PROVIDER -> 6_500L
+                    else -> 7_900L
                 }
-            }.firstOrNull() ?: cached
-        }
-        return coroutineScope {
-            val network = providers.filter { it != LocationManager.GPS_PROVIDER }.map { provider ->
-                async { withTimeoutOrNull(7_900) { providerLocation(manager, provider) } }
+                withTimeoutOrNull(timeout) { providerLocation(manager, provider) }?.let { send(it) }
             }
-            val gps = if (LocationManager.GPS_PROVIDER in providers) {
-                withTimeoutOrNull(6_500) { providerLocation(manager, LocationManager.GPS_PROVIDER) }
-            } else null
-            val result = gps ?: network.awaitAll().filterNotNull().minByOrNull { it.accuracy } ?: cached
-            network.forEach { it.cancel() }
-            result
-        }
+        }.firstOrNull { candidate ->
+            val previous = best
+            if (previous == null || locationAccuracy(candidate) < locationAccuracy(previous)) best = candidate
+            acceptApproximate || locationAccuracy(candidate) <= 100f
+        } ?: best
     }
+
+    private fun locationAccuracy(location: Location): Float =
+        location.accuracy.takeIf { location.hasAccuracy() && it.isFinite() && it >= 0f } ?: Float.POSITIVE_INFINITY
 
     private fun lastLocation(manager: LocationManager, provider: String): Location? = try {
         manager.getLastKnownLocation(provider)?.takeIf {
@@ -326,6 +344,8 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (error: SecurityException) {
                 if (continuation.isActive) continuation.resumeWithException(error)
+            } catch (_: IllegalArgumentException) {
+                if (continuation.isActive) continuation.resume(null)
             } catch (_: android.os.OperationCanceledException) {
                 if (continuation.isActive) continuation.resume(null)
             }
