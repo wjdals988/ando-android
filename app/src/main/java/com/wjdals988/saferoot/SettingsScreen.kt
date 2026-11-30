@@ -25,6 +25,7 @@ internal enum class SettingsPage(val title: String) {
 private data class ReleaseNotes(val version: String, val changes: List<String>)
 
 private val releaseHistory = listOf(
+    ReleaseNotes("1.6.1", listOf("큰 글자에서도 길찾기 버튼과 오프라인·위치 안내를 쉽게 읽을 수 있도록 줄바꿈을 다듬었어요.")),
     ReleaseNotes("1.6.0", listOf(
         "지도와 시작 화면을 밝은 청록색으로 바꾸고 장소 검색과 시설 필터를 한 줄에 모았어요.",
         "장소를 저장해 두면 검색에서 다시 열거나 도보 경로의 출발지와 목적지로 쓸 수 있어요.",

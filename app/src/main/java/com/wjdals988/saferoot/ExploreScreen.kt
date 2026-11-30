@@ -375,7 +375,11 @@ private fun MapPane(
         ) {
             Column(Modifier.padding(end = if (compactControls) 0.dp else 56.dp)) {
                 val initial = model.initialLocation
-                val offlineLabel = if (canReconnect) "오프라인 · " else ""
+                val offlineLabel = when {
+                    !canReconnect -> ""
+                    largerText -> "오프라인\n"
+                    else -> "오프라인 · "
+                }
                 when {
                     basemap == BasemapState.LOADING -> MapMessage("배경 지도 불러오는 중…")
                     outside -> MapMessage("시설과 도보 경로는 서울에서 제공해요", "서울 보기", model::moveToCity)
@@ -792,7 +796,7 @@ private fun SelectedPlaceDock(
                                 Spacer(Modifier.width(8.dp))
                             }
                             Text(
-                                if (compact && !locationBusy) "내 위치 경로" else routeLabel,
+                                if (compact && !locationBusy) "길찾기" else routeLabel,
                                 modifier = if (compact && !locationBusy) Modifier.clearAndSetSemantics {
                                     contentDescription = routeLabel
                                 } else Modifier,
