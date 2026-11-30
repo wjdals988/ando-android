@@ -168,7 +168,11 @@ class MainActivity : ComponentActivity() {
 
     private fun applySystemBarStyle() {
         val transparent = android.graphics.Color.TRANSPARENT
-        val style = if (showingIntro) SystemBarStyle.dark(transparent) else SystemBarStyle.auto(transparent, transparent)
+        val style = if (showingIntro) {
+            SystemBarStyle.light(transparent, transparent)
+        } else {
+            SystemBarStyle.auto(transparent, transparent)
+        }
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 

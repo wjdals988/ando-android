@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.Bamgil" parent="Theme.Bamgil.Base">
-        <item name="android:windowBackground">@color/bamgil_ink</item>
-        <item name="android:windowSplashScreenBackground">@color/bamgil_ink</item>
+        <item name="android:windowBackground">@color/ando_launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/ando_launch_background</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_bamgil</item>
     </style>
 </resources>

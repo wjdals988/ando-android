@@ -25,22 +25,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wjdals988.saferoot.data.FacilityType
 
-internal val Navy = Color(0xFF101D36)
-internal val NavySurface = Color(0xFF1B2B45)
-internal val Ink = Color(0xFF17243B)
-internal val Paper = Color(0xFFF7F9FC)
-internal val Mint = Color(0xFFB6F0E1)
-internal val MapDayPaper = Color(0xFFF4F4EE)
-internal val MapNightPaper = Color(0xFF1B293B)
-internal val StandardRouteOnPaper = Color(0xFF2158A8)
-internal val AlternateRouteOnPaper = Color(0xFF086D5F)
-internal val Amber = Color(0xFFFFD18B)
-internal val QuietLight = Color(0xFFC4D0E3)
+internal val Ink = Color(0xFF1E332E)
+internal val Paper = Color(0xFFFDFEF9)
+internal val Porcelain = Color(0xFFF7F8F3)
+internal val NightCanvas = Color(0xFF232B2E)
+internal val NightSurface = Color(0xFF2F373A)
+internal val MapDayPaper = Porcelain
+internal val MapNightPaper = NightCanvas
+internal val StandardRouteOnPaper = Color(0xFF006B60)
+internal val AlternateRouteOnPaper = Color(0xFF8C4F18)
+internal val StandardRoute = Color(0xFF8CD8C7)
+internal val AlternateRoute = Color(0xFFF6C981)
+internal val Amber = Color(0xFFF8CF87)
+internal val BrandWash = Color(0xFFE0F1EA)
+internal val QuietLight = Color(0xFFC3CFCC)
 internal val Emergency = Color(0xFF9E332B)
-internal val StandardRoute = Color(0xFF85C4FF)
-internal val BrandLight = Color(0xFFA7BAFF)
-private val BrandInk = Color(0xFF344AA5)
-private val BrandWash = Color(0xFFE1E7FF)
+internal val FacilityClusterFill = Color(0xFF284C44)
+internal val FacilityClusterRing = Color(0xFFBDE2D7)
+internal val InactiveRouteOnPaper = Color(0xFF465B55)
+private val BrandInk = StandardRouteOnPaper
+private val BrandLight = StandardRoute
+private val QuietInk = Color(0xFF4D615C)
+private val CurrentLocation = Color(0xFF246187)
+private val CameraTint = Color(0xFFD7DDE9)
+private val PoliceTint = Color(0xFFB9D8E6)
+private val BellTint = Color(0xFFF4C2B7)
+private val HelpPlaceTint = Color(0xFFB5DECA)
 
 internal enum class Glyph {
     Search, Location, Layers, Route, Share, Phone, Close, Arrow, Plus, Minus, Refresh,
@@ -49,11 +59,11 @@ internal enum class Glyph {
 
 internal val FacilityType.tint: Color
     get() = when (this) {
-        FacilityType.CCTV -> Color(0xFFC6B8FD)
+        FacilityType.CCTV -> CameraTint
         FacilityType.LIGHT -> Amber
-        FacilityType.POLICE -> StandardRoute
-        FacilityType.BELL -> Color(0xFFFFACA2)
-        FacilityType.SAFE_PLACE -> Mint
+        FacilityType.POLICE -> PoliceTint
+        FacilityType.BELL -> BellTint
+        FacilityType.SAFE_PLACE -> HelpPlaceTint
     }
 
 internal val FacilityType.glyph: Glyph
@@ -69,28 +79,64 @@ internal val FacilityType.glyph: Glyph
 internal fun BamgilTheme(content: @Composable () -> Unit) {
     val colors = if (isSystemInDarkTheme()) darkColorScheme(
         primary = BrandLight,
-        onPrimary = Navy,
-        primaryContainer = Color(0xFF304477),
-        onPrimaryContainer = Paper,
-        surface = Navy,
-        surfaceVariant = NavySurface,
+        onPrimary = Ink,
+        primaryContainer = Color(0xFF26483F),
+        onPrimaryContainer = BrandWash,
+        secondary = QuietLight,
+        onSecondary = Ink,
+        secondaryContainer = NightSurface,
+        onSecondaryContainer = QuietLight,
+        tertiary = AlternateRoute,
+        onTertiary = Ink,
+        tertiaryContainer = Color(0xFF553D26),
+        onTertiaryContainer = Amber,
+        background = NightCanvas,
+        onBackground = Paper,
+        surface = NightCanvas,
+        surfaceVariant = NightSurface,
         onSurface = Paper,
         onSurfaceVariant = QuietLight,
-        outline = Color(0xFF7788A2),
-        outlineVariant = Color(0xFF384963),
+        surfaceContainerLow = Color(0xFF293235),
+        surfaceContainer = NightSurface,
+        surfaceContainerHigh = Color(0xFF363F42),
+        surfaceContainerHighest = Color(0xFF404A4B),
+        inverseSurface = Porcelain,
+        inverseOnSurface = Ink,
+        inversePrimary = BrandInk,
+        outline = Color(0xFF889993),
+        outlineVariant = Color(0xFF465452),
         error = Color(0xFFFFB4A9),
+        onError = Color(0xFF561C18),
     ) else lightColorScheme(
         primary = BrandInk,
-        onPrimary = Color.White,
+        onPrimary = Paper,
         primaryContainer = BrandWash,
-        onPrimaryContainer = BrandInk,
+        onPrimaryContainer = Color(0xFF004B40),
+        secondary = QuietInk,
+        onSecondary = Paper,
+        secondaryContainer = BrandWash,
+        onSecondaryContainer = Ink,
+        tertiary = AlternateRouteOnPaper,
+        onTertiary = Paper,
+        tertiaryContainer = Color(0xFFF8E8CE),
+        onTertiaryContainer = Color(0xFF5F390F),
+        background = Porcelain,
+        onBackground = Ink,
         surface = Paper,
-        surfaceVariant = Color(0xFFE9EFF6),
+        surfaceVariant = Color(0xFFEAF0EC),
         onSurface = Ink,
-        onSurfaceVariant = Color(0xFF4B5D73),
-        outline = Color(0xFF617288),
-        outlineVariant = Color(0xFFCED8E4),
+        onSurfaceVariant = QuietInk,
+        surfaceContainerLow = Porcelain,
+        surfaceContainer = Color(0xFFEDF2EC),
+        surfaceContainerHigh = Color(0xFFE6EEE7),
+        surfaceContainerHighest = Color(0xFFDFE8E1),
+        inverseSurface = NightSurface,
+        inverseOnSurface = Paper,
+        inversePrimary = BrandLight,
+        outline = Color(0xFF657A72),
+        outlineVariant = Color(0xFFCDD9D1),
         error = Emergency,
+        onError = Paper,
     )
     MaterialTheme(
         colorScheme = colors,
@@ -131,20 +177,25 @@ internal fun facilityBitmap(type: FacilityType, pixels: Int): Bitmap {
     val canvas = Canvas(bitmap)
     canvas.scale(pixels / 36f, pixels / 36f)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = Navy.toArgb()
-    canvas.drawCircle(18f, 17f, 16f, paint)
-    paint.color = type.tint.toArgb()
-    canvas.drawCircle(18f, 17f, 13.5f, paint)
     val tail = Path().apply {
-        moveTo(13f, 28f)
-        lineTo(18f, 35f)
-        lineTo(23f, 28f)
+        moveTo(12.8f, 27f)
+        lineTo(18f, 34.5f)
+        lineTo(23.2f, 27f)
         close()
     }
+    paint.color = Ink.toArgb()
+    paint.style = Paint.Style.FILL_AND_STROKE
+    paint.strokeJoin = Paint.Join.ROUND
+    paint.strokeWidth = 2.2f
+    canvas.drawPath(tail, paint)
+    paint.style = Paint.Style.FILL
+    canvas.drawCircle(18f, 17f, 15.5f, paint)
+    paint.color = type.tint.toArgb()
+    canvas.drawCircle(18f, 17f, 13.2f, paint)
     canvas.drawPath(tail, paint)
     canvas.translate(7f, 6f)
     canvas.scale(22f / 24, 22f / 24)
-    drawGlyph(canvas, type.glyph, Navy.toArgb())
+    drawGlyph(canvas, type.glyph, Ink.toArgb())
     return bitmap
 }
 
@@ -158,12 +209,12 @@ internal fun positionMarkerBitmap(marker: PositionMarker, pixels: Int): Bitmap {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     when (marker) {
         PositionMarker.CURRENT -> {
-            paint.color = StandardRouteOnPaper.toArgb()
+            paint.color = CurrentLocation.toArgb()
             paint.alpha = 62
             canvas.drawCircle(14f, 14f, 13f, paint)
             paint.color = Paper.toArgb()
             canvas.drawCircle(14f, 14f, 8.5f, paint)
-            paint.color = StandardRouteOnPaper.toArgb()
+            paint.color = CurrentLocation.toArgb()
             canvas.drawCircle(14f, 14f, 6.5f, paint)
         }
         PositionMarker.START, PositionMarker.DESTINATION, PositionMarker.FOCUS -> {

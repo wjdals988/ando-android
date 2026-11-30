@@ -2,7 +2,6 @@ package com.wjdals988.saferoot
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -12,6 +11,7 @@ import android.text.TextUtils
 import android.view.View
 import java.io.IOException
 import java.net.URI
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +19,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.wjdals988.saferoot.data.Facility
 import com.wjdals988.saferoot.data.FacilityType
@@ -39,6 +40,7 @@ import org.maplibre.android.style.expressions.Expression.get
 import org.maplibre.android.style.expressions.Expression.has
 import org.maplibre.android.style.expressions.Expression.literal
 import org.maplibre.android.style.expressions.Expression.not
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
@@ -184,6 +186,7 @@ internal class SafetyMap(
         val styleName = if (night) "dark" else "liberty"
         current.setStyle(Style.Builder().fromUri("https://tiles.openfreemap.org/styles/$styleName")) { style ->
             if (generation == requestGeneration) {
+                applyOnlinePalette(style)
                 localizeLabels(style)
                 configure(style)
                 syncViewport()
@@ -255,7 +258,7 @@ internal class SafetyMap(
         val generation = ++requestGeneration
         timeout?.let(view::removeCallbacks)
         publish(BasemapState.UNAVAILABLE)
-        val background = if (night) "#1B293B" else "#F4F4EE"
+        val background = (if (night) MapNightPaper else MapDayPaper).rgbString()
         val styleJson = """
             {"version":8,"sources":{},"layers":[{"id":"background","type":"background",
             "paint":{"background-color":"$background"}}]}
@@ -283,47 +286,88 @@ internal class SafetyMap(
                 val fallback = layer.textField.expression
                     ?: layer.textField.value?.let(Expression::literal)
                     ?: get("name")
-                layer.setProperties(textField(Expression.coalesce(get("name:ko"), get("name"), fallback)))
+                val label = if (night) Paper else Ink
+                val halo = if (night) MapNightPaper else MapDayPaper
+                layer.setProperties(
+                    textField(Expression.coalesce(get("name:ko"), get("name"), fallback)),
+                    textColor(label.toArgb()), textHaloColor(halo.toArgb()),
+                )
             }
         }
     }
 
+    private fun applyOnlinePalette(style: Style) {
+        val colors = if (night) NightMapTones else DayMapTones
+        fun fill(color: Color, vararg ids: String) {
+            ids.forEach { id ->
+                (style.getLayer(id) as? FillLayer)?.setProperties(fillColor(color.toArgb()))
+            }
+        }
+        fun line(color: Color, vararg ids: String) {
+            ids.forEach { id ->
+                (style.getLayer(id) as? LineLayer)?.setProperties(lineColor(color.toArgb()))
+            }
+        }
+        (style.getLayer("background") as? BackgroundLayer)
+            ?.setProperties(backgroundColor(colors.ground.toArgb()))
+        fill(colors.water, "water")
+        fill(colors.park, "park", "landuse_park", "landcover_wood", "landcover_grass")
+        fill(colors.building, "building")
+        fill(colors.residential, "landuse_residential")
+        line(colors.water, "waterway", "waterway_river", "waterway_other", "waterway_tunnel")
+        line(colors.street, "road_minor", "road_service_track", "highway_minor")
+        line(colors.streetBorder, "road_minor_casing", "road_service_track_casing")
+        line(colors.walkway, "road_path_pedestrian", "highway_path")
+        line(colors.secondaryRoad, "road_secondary_tertiary_casing", "highway_major_casing")
+        line(
+            colors.primaryRoad,
+            "road_motorway_casing", "road_trunk_primary_casing", "road_motorway_link_casing", "road_link_casing",
+            "highway_motorway_casing", "highway_major_subtle", "highway_motorway_subtle",
+        )
+        line(
+            colors.roadInterior,
+            "road_motorway", "road_trunk_primary", "road_secondary_tertiary", "road_motorway_link", "road_link",
+            "highway_motorway_inner", "highway_major_inner",
+        )
+    }
+
     private fun addOfflineBasemap(style: Style) {
+        val colors = if (night) NightMapTones else DayMapTones
         style.addSource(GeoJsonSource("local-city", URI("asset://basemap-seoul.geojson")))
-        fun area(kind: String, day: String, dark: String) {
+        fun area(kind: String, color: Color) {
             style.addLayer(FillLayer("local-$kind", "local-city")
                 .withFilter(eq(get("kind"), literal(kind)))
-                .withProperties(fillColor(if (night) dark else day)))
+                .withProperties(fillColor(color.toArgb())))
         }
-        fun road(kind: String, day: String, dark: String, width: Float) {
+        fun road(kind: String, color: Color, width: Float) {
             style.addLayer(LineLayer("local-$kind", "local-city")
                 .withFilter(eq(get("kind"), literal(kind))).withProperties(
-                    lineColor(if (night) dark else day), lineWidth(width),
+                    lineColor(color.toArgb()), lineWidth(width),
                     lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
                 ))
         }
-        area("park", "#D6E4D1", "#283D38")
-        area("river", "#B6D8E8", "#20425B")
-        road("boundary", "#96A5A1", "#607184", 1.5f)
+        area("park", colors.park)
+        area("river", colors.water)
+        road("boundary", colors.boundary, 1.5f)
         style.addSource(GeoJsonSource("local-streets", URI("asset://basemap-seoul-streets.geojson")))
         val streets = eq(get("kind"), literal("local"))
         style.addLayer(LineLayer("local-street-edge", "local-streets").withFilter(streets)
             .withProperties(
-                lineColor(if (night) "#263543" else "#BFCBC3"), lineWidth(3.7f),
+                lineColor(colors.streetBorder.toArgb()), lineWidth(3.7f),
                 lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
             ).apply { minZoom = 14.0f })
         style.addLayer(LineLayer("local-street", "local-streets").withFilter(streets)
             .withProperties(
-                lineColor(if (night) "#516070" else "#FFFDF8"), lineWidth(2.35f),
+                lineColor(colors.street.toArgb()), lineWidth(2.35f),
                 lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
             ).apply { minZoom = 14.0f })
         style.addLayer(LineLayer("local-walkway", "local-streets")
             .withFilter(eq(get("kind"), literal("path"))).withProperties(
-                lineColor(if (night) "#788776" else "#8CA195"), lineWidth(1.25f),
+                lineColor(colors.walkway.toArgb()), lineWidth(1.25f),
                 lineDasharray(arrayOf(1.2f, 1.7f)),
             ).apply { minZoom = 15.25f })
-        road("secondary", "#FFFCF6", "#435365", 1.5f)
-        road("primary", "#D7AE75", "#7A694F", 2.2f)
+        road("secondary", colors.secondaryRoad, 1.5f)
+        road("primary", colors.primaryRoad, 2.2f)
 
     }
 
@@ -375,7 +419,7 @@ internal class SafetyMap(
             val canvas = android.graphics.Canvas(bitmap)
             paint.style = android.graphics.Paint.Style.STROKE
             paint.strokeWidth = 3 * density
-            paint.color = if (dark) Navy.toArgb() else Paper.toArgb()
+            paint.color = (if (dark) MapNightPaper else MapDayPaper).toArgb()
             canvas.drawText(name, x, 16 * density, paint)
             paint.style = android.graphics.Paint.Style.FILL
             paint.color = tint
@@ -450,13 +494,14 @@ internal class SafetyMap(
 
     private fun namedPlaceBitmap(place: NamedPlace, dark: Boolean): Bitmap {
         val important = place.type.priority <= NamedPlaceType.HEALTH.priority
+        val colors = if (dark) NightMapTones else DayMapTones
         val foreground = when (place.type) {
-            NamedPlaceType.STATION -> if (dark) "#C9DAFF" else "#234E7A"
-            NamedPlaceType.PARK -> if (dark) "#CDE6BF" else "#375D46"
-            NamedPlaceType.CAFE, NamedPlaceType.RESTAURANT -> if (dark) "#F0D8BD" else "#5B3D27"
-            else -> if (dark) "#E6EDF8" else "#263746"
-        }.let(AndroidColor::parseColor)
-        val outline = if (dark) Navy.toArgb() else AndroidColor.rgb(244, 244, 238)
+            NamedPlaceType.STATION -> colors.stationLabel
+            NamedPlaceType.PARK -> colors.parkLabel
+            NamedPlaceType.CAFE, NamedPlaceType.RESTAURANT -> colors.diningLabel
+            else -> if (dark) Paper else Ink
+        }.toArgb()
+        val outline = colors.ground.toArgb()
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = (if (important) 14.5f else 13f) * density
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -495,11 +540,11 @@ internal class SafetyMap(
         style.addSource(GeoJsonSource("paths"))
         style.addLayer(LineLayer("path-outline", "paths")
             .withFilter(eq(get("selected"), literal(true))).withProperties(
-                lineColor((if (night) Navy else Paper).toArgb()), lineWidth(9f),
+                lineColor((if (night) NightCanvas else Paper).toArgb()), lineWidth(9f),
                 lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
             ))
         style.addLayer(LineLayer("path-ordinary", "paths").withFilter(eq(get("selected"), literal(false)))
-            .withProperties(lineColor((if (night) QuietLight else NavySurface).toArgb()),
+            .withProperties(lineColor((if (night) QuietLight else InactiveRouteOnPaper).toArgb()),
                 lineOpacity(0.79f), lineWidth(3.5f), lineDasharray(arrayOf(1.1f, 1.5f))))
         style.addLayer(LineLayer("path-selected", "paths").withFilter(eq(get("selected"), literal(true)))
             .withProperties(lineColor(Expression.toColor(get("color"))), lineWidth(5.5f),
@@ -510,8 +555,8 @@ internal class SafetyMap(
         ))
         val clustered = has("point_count")
         style.addLayer(CircleLayer("site-groups", "sites").withFilter(clustered).withProperties(
-            circleRadius(15f), circleColor(NavySurface.toArgb()),
-            circleStrokeWidth(1.5f), circleStrokeColor(Mint.toArgb()),
+            circleRadius(15f), circleColor(FacilityClusterFill.toArgb()),
+            circleStrokeWidth(1.5f), circleStrokeColor(FacilityClusterRing.toArgb()),
         ))
         if (showClusterNumbers) {
             style.addLayer(SymbolLayer("site-group-labels", "sites").withFilter(clustered).withProperties(
@@ -564,15 +609,15 @@ internal class SafetyMap(
         val source = activeStyle?.getSourceAs<GeoJsonSource>("paths") ?: return
         val options = routes
         val paths = if (options == null) emptyList() else buildList {
-            fun addPath(points: List<RoutePoint>, selected: Boolean, color: String) {
+            fun addPath(points: List<RoutePoint>, selected: Boolean, color: Color) {
                 if (points.size < 2) return
                 add(Feature.fromGeometry(LineString.fromLngLats(points.map(RoutePoint::geoPoint))).apply {
                     addBooleanProperty("selected", selected)
-                    addStringProperty("color", color)
+                    addStringProperty("color", color.rgbString())
                 })
             }
-            addPath(options.standard.points, !alternativeSelected, if (night) "#85C4FF" else "#2158A8")
-            options.alternative?.let { addPath(it.points, alternativeSelected, if (night) "#B6F0E1" else "#08796D") }
+            addPath(options.standard.points, !alternativeSelected, if (night) StandardRoute else StandardRouteOnPaper)
+            options.alternative?.let { addPath(it.points, alternativeSelected, if (night) AlternateRoute else AlternateRouteOnPaper) }
         }
         source.setGeoJson(FeatureCollection.fromFeatures(paths))
     }
@@ -659,6 +704,62 @@ internal class SafetyMap(
         const val NAMED_PLACES_LAYER = "seoul-place-labels"
     }
 }
+
+private data class MapTones(
+    val ground: Color,
+    val park: Color,
+    val water: Color,
+    val building: Color,
+    val residential: Color,
+    val boundary: Color,
+    val streetBorder: Color,
+    val street: Color,
+    val walkway: Color,
+    val secondaryRoad: Color,
+    val primaryRoad: Color,
+    val roadInterior: Color,
+    val stationLabel: Color,
+    val parkLabel: Color,
+    val diningLabel: Color,
+)
+
+private val DayMapTones = MapTones(
+    ground = MapDayPaper,
+    park = Color(0xFFDDEBDD),
+    water = Color(0xFFC9E2E5),
+    building = Color(0xFFE4EAE3),
+    residential = Color(0xFFF0F3EC),
+    boundary = Color(0xFF82948E),
+    streetBorder = Color(0xFFC2D0C6),
+    street = Paper,
+    walkway = Color(0xFF779286),
+    secondaryRoad = Color(0xFFAEBEB3),
+    primaryRoad = Color(0xFF94AB9E),
+    roadInterior = Color(0xFFFDFCF4),
+    stationLabel = Color(0xFF2E5361),
+    parkLabel = Color(0xFF315B42),
+    diningLabel = Color(0xFF62442F),
+)
+
+private val NightMapTones = MapTones(
+    ground = MapNightPaper,
+    park = Color(0xFF314640),
+    water = Color(0xFF334B53),
+    building = Color(0xFF343F3E),
+    residential = Color(0xFF293436),
+    boundary = Color(0xFF718680),
+    streetBorder = Color(0xFF394643),
+    street = Color(0xFF4E6059),
+    walkway = Color(0xFF899A91),
+    secondaryRoad = Color(0xFF596C65),
+    primaryRoad = Color(0xFF73857B),
+    roadInterior = Color(0xFF506159),
+    stationLabel = Color(0xFFC0DDE5),
+    parkLabel = Color(0xFFC0DEC5),
+    diningLabel = Color(0xFFEFD6B8),
+)
+
+private fun Color.rgbString(): String = String.format(Locale.ROOT, "#%06X", toArgb() and 0xffffff)
 
 private fun RoutePoint.latLng() = LatLng(latitude, longitude)
 private fun RoutePoint.geoPoint() = Point.fromLngLat(longitude, latitude)

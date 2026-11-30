@@ -97,13 +97,27 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         private set
     var showingRouteResults by mutableStateOf(false)
         private set
-    var filters by mutableStateOf(FacilityType.entries.toSet())
+    var filters by mutableStateOf(
+        mapPreferences.getStringSet("hidden_facilities", emptySet()).orEmpty().let { hidden ->
+            FacilityType.entries.filterNot { it.name in hidden }.toSet()
+        },
+    )
         private set
     var viewport by mutableStateOf<Viewport?>(null)
     var cameraRequest by mutableStateOf<CameraRequest?>(null)
         private set
     var selectedPlace by mutableStateOf<Place?>(null)
         private set
+    var savedPlaces by mutableStateOf<List<Place>>(emptyList())
+        private set
+    var savedPlacesLoading by mutableStateOf(false)
+        private set
+    var savedPlacesReady by mutableStateOf(false)
+        private set
+    var savedPlacesProblem by mutableStateOf<String?>(null)
+        private set
+    private var savingPlaces by mutableStateOf(false)
+    val canEditSavedPlaces: Boolean get() = savedPlacesReady && !savingPlaces
     var userLocation by mutableStateOf<RoutePoint?>(null)
         private set
     var locationBusy by mutableStateOf(false)
@@ -148,9 +162,61 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     private var places = emptyList<Place>()
     private var namedPlaces: SeoulPlaceIndex? = null
     private var quickDestination: Place? = null
+    private val savedPlacesStore = SavedPlacesStore(application.noBackupFilesDir)
 
     init {
         loadFacilities()
+        loadSavedPlaces()
+    }
+
+    fun loadSavedPlaces() {
+        if (savedPlacesLoading || savedPlacesReady) return
+        savedPlacesLoading = true
+        savedPlacesProblem = null
+        viewModelScope.launch {
+            try {
+                savedPlaces = withContext(Dispatchers.IO) { savedPlacesStore.read() }
+                savedPlacesReady = true
+            } catch (_: IOException) {
+                savedPlacesProblem = "저장한 장소를 불러오지 못했어요."
+            } catch (_: IllegalArgumentException) {
+                savedPlacesProblem = "저장한 장소를 읽을 수 없어요."
+            } finally {
+                savedPlacesLoading = false
+            }
+        }
+    }
+
+    fun isSavedPlace(place: Place): Boolean {
+        val key = place.savedPlaceKey()
+        return savedPlaces.any { it.savedPlaceKey() == key }
+    }
+
+    fun toggleSavedPlace(place: Place) {
+        if (isSavedPlace(place)) removeSavedPlace(place) else savePlaces(listOf(place) + savedPlaces)
+    }
+
+    fun removeSavedPlace(place: Place) {
+        val key = place.savedPlaceKey()
+        val remaining = savedPlaces.filterNot { it.savedPlaceKey() == key }
+        if (remaining.size != savedPlaces.size) savePlaces(remaining)
+    }
+
+    private fun savePlaces(places: List<Place>) {
+        if (!canEditSavedPlaces) return
+        savingPlaces = true
+        savedPlacesProblem = null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { savedPlacesStore.write(places) }
+                savedPlaces = places
+            } catch (_: IOException) {
+                savedPlacesProblem = "저장한 장소를 변경하지 못했어요. 다시 시도해 주세요."
+                if (panel == null) message = savedPlacesProblem
+            } finally {
+                savingPlaces = false
+            }
+        }
     }
 
     fun loadFacilities() {
@@ -186,15 +252,21 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun toggle(type: FacilityType) {
-        filters = if (type in filters) filters - type else filters + type
+        updateFilters(if (type in filters) filters - type else filters + type)
     }
 
     fun allFilters() {
-        filters = FacilityType.entries.toSet()
+        updateFilters(FacilityType.entries.toSet())
     }
 
     fun clearFilters() {
-        filters = emptySet()
+        updateFilters(emptySet())
+    }
+
+    private fun updateFilters(selected: Set<FacilityType>) {
+        filters = selected
+        val hidden = (FacilityType.entries - selected).mapTo(mutableSetOf()) { it.name }
+        mapPreferences.edit().putStringSet("hidden_facilities", hidden).apply()
     }
 
     fun select(facility: Facility, move: Boolean) {
@@ -219,8 +291,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         val endpoint = picking
         val place = siteId?.let { repository?.find(it)?.asPlace() ?: namedPlaces?.find(it)?.asPlace() }
         if (endpoint != null) {
-            val name = if (endpoint == Endpoint.START) "지도에서 고른 출발지" else "지도에서 고른 목적지"
-            setEndpoint(endpoint, place ?: Place(name, point))
+            setEndpoint(endpoint, place ?: Place("지도에서 고른 위치", point))
             picking = null
         } else if (tab == MainTab.MAP) {
             selectPlace(place ?: Place("지도에서 고른 위치", point), move = false)
@@ -352,6 +423,18 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             Endpoint.START -> start = place
             Endpoint.DESTINATION -> destination = place
         }
+    }
+
+    fun swapRouteEndpoints() {
+        val origin = start
+        val target = destination
+        if (origin == null && target == null) return
+
+        cancelRouteLocation()
+        clearResults()
+        message = null
+        start = target
+        destination = origin
     }
 
     fun beginLocationRequest(action: LocationAction): LocationRequest = when (action) {

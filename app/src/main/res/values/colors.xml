@@ -1,5 +1,12 @@
 <resources>
-    <color name="bamgil_ink">#101D36</color>
-    <color name="bamgil_route">#A7BAFF</color>
-    <color name="bamgil_lamp">#FFD189</color>
+    <color name="ando_launch_background">#F7F8F3</color>
+    <color name="ando_route_teal">#006B60</color>
+    <color name="ando_lamp_amber">#AE5F12</color>
+    <color name="ando_launch_caption">#4D615C</color>
+    <color name="ando_launch_park">#DBEADD</color>
+    <color name="ando_launch_building">#E6ECE6</color>
+    <color name="ando_launch_walkway">#B6C7BB</color>
+    <color name="ando_launch_street">#A4B9AE</color>
+    <color name="ando_launch_secondary_road">#92AA9E</color>
+    <color name="ando_launch_primary_road">#7E9B8E</color>
 </resources>

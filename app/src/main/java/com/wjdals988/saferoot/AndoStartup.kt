@@ -104,7 +104,7 @@ private fun Intro(onFinished: () -> Unit) {
             .graphicsLayer {
                 alpha = if (animate) 1f - phase(elapsed.floatValue, DISSOLVE_START_MS, END_MS) else 1f
             }
-            .background(colorResource(R.color.bamgil_ink))
+            .background(colorResource(R.color.ando_launch_background))
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) awaitPointerEvent().changes.forEach { it.consume() }
@@ -120,7 +120,7 @@ private fun Intro(onFinished: () -> Unit) {
             StartupMap({ elapsed.floatValue }, Modifier.size(mapSize))
             Text(
                 stringResource(R.string.app_name),
-                color = Paper,
+                color = Ink,
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontSize = 45.sp, lineHeight = 51.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.7).sp,
                 ),
@@ -128,7 +128,7 @@ private fun Intro(onFinished: () -> Unit) {
         }
         Text(
             "© OpenStreetMap contributors",
-            color = QuietLight,
+            color = colorResource(R.color.ando_launch_caption),
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
         )
@@ -138,8 +138,8 @@ private fun Intro(onFinished: () -> Unit) {
 @Composable
 private fun StartupMap(elapsed: () -> Float, modifier: Modifier = Modifier) {
     val routeData = stringResource(R.string.ando_launch_route_path)
-    val routeColor = colorResource(R.color.bamgil_route)
-    val lampColor = colorResource(R.color.bamgil_lamp)
+    val routeColor = colorResource(R.color.ando_route_teal)
+    val lampColor = colorResource(R.color.ando_lamp_amber)
     Box(modifier) {
         Image(
             painterResource(R.drawable.ando_launch_map),

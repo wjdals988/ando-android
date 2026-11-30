@@ -301,7 +301,7 @@ internal class NaverSafetyMap(
         .animationDuration(0)
         .clusterMarkerUpdater { info, marker ->
             marker.position = info.position
-            marker.icon = clusterImages[info.size] ?: OverlayImage.fromBitmap(circleImage(34f, NavySurface.toArgb(), info.size))
+            marker.icon = clusterImages[info.size] ?: OverlayImage.fromBitmap(clusterBitmap(info.size))
                 .also { clusterImages.put(info.size, it) }
             marker.anchor = PointF(0.5f, 0.5f)
             marker.width = px(34f)
@@ -349,7 +349,7 @@ internal class NaverSafetyMap(
         val unselected = if (selected === options.standard) options.alternative else options.standard
         unselected?.points?.takeIf { it.size >= 2 }?.let { points ->
             val previous = PolylineOverlay(points.map(RoutePoint::toNaverPoint)).apply {
-                color = if (nightMode) QuietLight.toArgb() else NavySurface.toArgb()
+                color = (if (nightMode) QuietLight else InactiveRouteOnPaper).toArgb()
                 width = px(3.5f)
                 setPattern(px(5f), px(6f))
                 globalZIndex = PathOverlay.DEFAULT_GLOBAL_Z_INDEX - 1
@@ -362,11 +362,11 @@ internal class NaverSafetyMap(
                 val paletteColor = if (selected === options.standard) {
                     if (nightMode) StandardRoute else StandardRouteOnPaper
                 } else {
-                    if (nightMode) Mint else AlternateRouteOnPaper
+                    if (nightMode) AlternateRoute else AlternateRouteOnPaper
                 }
                 color = paletteColor.toArgb()
                 width = px(5.5f)
-                outlineColor = (if (nightMode) Navy else Paper).toArgb()
+                outlineColor = (if (nightMode) NightCanvas else Paper).toArgb()
                 outlineWidth = px(1.6f)
                 map = current
             }
@@ -424,23 +424,21 @@ internal class NaverSafetyMap(
         ))
     }
 
-    private fun circleImage(size: Float, fill: Int, count: Int? = null): Bitmap {
-        val pixels = px(size)
+    private fun clusterBitmap(count: Int): Bitmap {
+        val pixels = px(34f)
         val bitmap = Bitmap.createBitmap(pixels, pixels, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val center = pixels / 2f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = if (count == null) Navy.toArgb() else Mint.toArgb()
+        paint.color = FacilityClusterRing.toArgb()
         canvas.drawCircle(center, center, center - density, paint)
-        paint.color = fill
+        paint.color = FacilityClusterFill.toArgb()
         canvas.drawCircle(center, center, center - 3 * density, paint)
-        if (count != null) {
-            paint.color = Paper.toArgb()
-            paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            paint.textAlign = Paint.Align.CENTER
-            paint.textSize = 11f * density
-            canvas.drawText(count.toString(), center, center - (paint.ascent() + paint.descent()) / 2f, paint)
-        }
+        paint.color = Paper.toArgb()
+        paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = (if (count >= 1000) 8.5f else 11f) * density
+        canvas.drawText(count.toString(), center, center - (paint.ascent() + paint.descent()) / 2f, paint)
         return bitmap
     }
 

@@ -25,6 +25,12 @@ internal enum class SettingsPage(val title: String) {
 private data class ReleaseNotes(val version: String, val changes: List<String>)
 
 private val releaseHistory = listOf(
+    ReleaseNotes("1.6.0", listOf(
+        "지도와 시작 화면을 밝은 청록색으로 바꾸고 장소 검색과 시설 필터를 한 줄에 모았어요.",
+        "장소를 저장해 두면 검색에서 다시 열거나 도보 경로의 출발지와 목적지로 쓸 수 있어요.",
+        "출발지와 목적지를 서로 바꾸고, 시설이 더 많은 길의 추가 시간과 거리를 비교할 수 있어요.",
+        "시설 필터에서 고른 유형을 다음 실행에도 기억해요.",
+    )),
     ReleaseNotes("1.5.0", listOf(
         "서울의 실제 보행로를 따라 길이 밝혀지는 새 시작 화면을 만들었어요.",
         "검색 결과와 지도의 안내를 정리하고, 장소를 고른 상태에서도 112 버튼을 바로 누를 수 있어요.",
@@ -70,14 +76,14 @@ internal fun SettingsContent(
         key(page) {
             LazyColumn(
                 modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 17.dp, bottom = 22.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
             ) {
                 when (page) {
                     SettingsPage.HOME -> {
                         item {
                             SettingsHeading("지도")
                             Text("지도 밝기", style = MaterialTheme.typography.titleMedium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 for (theme in MapTheme.entries) {
                                     FilterChip(
                                         selected = model.mapTheme == theme, onClick = { model.changeMapTheme(theme) },
@@ -115,9 +121,9 @@ internal fun SettingsContent(
                     SettingsPage.VERSIONS -> {
                         items(releaseHistory, key = { it.version }) { release ->
                             val installed = release.version == BuildConfig.VERSION_NAME
-                            Column(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(release.version, style = MaterialTheme.typography.titleLarge,
                                         modifier = Modifier.semantics { heading() })
                                     if (installed) Text("설치된 버전", color = colors.primary,
@@ -125,7 +131,7 @@ internal fun SettingsContent(
                                 }
                                 for (change in release.changes) {
                                     Text(change, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                                        modifier = Modifier.padding(top = 7.dp))
+                                        modifier = Modifier.padding(top = 8.dp))
                                 }
                             }
                             HorizontalDivider(color = colors.outlineVariant)
@@ -147,7 +153,7 @@ internal fun SettingsContent(
                             }
                         }
                         items(sources, key = { it.title }) { source ->
-                            Column(Modifier.fillMaxWidth().padding(top = 15.dp, bottom = 5.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp)) {
                                 SettingsHeading(source.title)
                                 Text(source.coverage, style = MaterialTheme.typography.bodyMedium)
                                 Text("${source.reference} / ${source.license}",
@@ -165,10 +171,12 @@ internal fun SettingsContent(
                             style = MaterialTheme.typography.bodyLarge)
                         TextButton(onClick = { openLink("https://www.openstreetmap.org/copyright") },
                             modifier = Modifier.heightIn(min = 48.dp)) { Text("OpenStreetMap 저작권 및 ODbL") }
-                        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = colors.outlineVariant)
+                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = colors.outlineVariant)
                         SettingsHeading("위치 정보 사용")
                         Text("위치 권한을 허용하면 앱을 열 때 기기에서 현재 위치를 확인합니다. 위치 공유를 누르면 Android 공유 화면이 열립니다. 지도 제공자는 화면에 표시할 영역의 요청을 받습니다.",
                             style = MaterialTheme.typography.bodyLarge)
+                        Text("저장한 장소는 이 기기에 보관합니다. 장소 검색의 저장 목록에서 개별 장소를 삭제할 수 있어요.",
+                            modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
                         TextButton(
                             onClick = { openLink("https://openfreemap.org/privacy/") },
                             modifier = Modifier.heightIn(min = 48.dp),
@@ -187,7 +195,7 @@ internal fun SettingsContent(
 @Composable
 private fun SettingsHeading(title: String, modifier: Modifier = Modifier) {
     Text(title, style = MaterialTheme.typography.titleMedium,
-        modifier = modifier.padding(bottom = 7.dp).semantics { heading() })
+        modifier = modifier.padding(bottom = 8.dp).semantics { heading() })
 }
 
 @Composable
@@ -195,15 +203,15 @@ private fun SettingsRow(title: String, detail: String, glyph: Glyph, hasUpdate: 
     val colors = MaterialTheme.colorScheme
     Surface(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
         Row(
-            Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.size(35.dp).background(colors.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center) {
                 Mark(glyph, colors.onPrimaryContainer, size = 18.dp)
             }
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(title, style = MaterialTheme.typography.titleMedium)
                     if (hasUpdate) Box(Modifier.size(8.dp).background(colors.error, CircleShape))
                 }
@@ -237,14 +245,14 @@ private fun MapProviderRow(
         NaverMapFailure.AUTH_OTHER -> "네이버 지도 인증 요청을 완료하지 못했어요."
         NaverMapFailure.INITIAL_LOAD_TIMEOUT -> "네이버 지도를 제시간에 불러오지 못했어요."
         NaverMapFailure.SDK_INITIALIZATION -> "네이버 지도를 시작하지 못했어요."
-        null -> if (naverEnabled) null else "네이버 지도를 사용하려면 인증 설정이 필요해요."
+        null -> null
     }
-    Column(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)) {
         Text("지도 연결", style = MaterialTheme.typography.titleMedium)
         Text(provider, color = colors.primary, style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (status != null) Text(status, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 3.dp))
+            modifier = Modifier.padding(top = 4.dp))
         if (basemap == BasemapState.LOADING) TextButton(onClick = openMap) { Text("지도에서 연결 확인") }
     }
     HorizontalDivider(color = colors.outlineVariant)
