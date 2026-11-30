@@ -25,6 +25,12 @@ internal enum class SettingsPage(val title: String) {
 private data class ReleaseNotes(val version: String, val changes: List<String>)
 
 private val releaseHistory = listOf(
+    ReleaseNotes("1.7.0", listOf(
+        "지도 아래에서 길찾기를 설정해요. 내 위치에서 출발해 상호명을 검색하거나 지도를 눌러 목적지를 고를 수 있어요.",
+        "주변 시설을 300 m, 800 m, 1.5 km 반경에서 찾아볼 수 있어요.",
+        "저장한 장소에 나만의 이름을 붙이고 경로에서도 알아볼 수 있어요.",
+        "지도 거리 눈금과 경로 전체 보기 버튼을 추가하고, 비교 카드의 선택 표시와 숫자 배치를 다듬었어요.",
+    )),
     ReleaseNotes("1.6.1", listOf("큰 글자에서도 길찾기 버튼과 오프라인·위치 안내를 쉽게 읽을 수 있도록 줄바꿈을 다듬었어요.")),
     ReleaseNotes("1.6.0", listOf(
         "지도와 시작 화면을 밝은 청록색으로 바꾸고 장소 검색과 시설 필터를 한 줄에 모았어요.",
@@ -77,18 +83,17 @@ internal fun SettingsContent(
         key(page) {
             LazyColumn(
                 modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = AndoSpace.gutter, end = AndoSpace.gutter, top = AndoSpace.gutter, bottom = AndoSpace.section),
             ) {
                 when (page) {
                     SettingsPage.HOME -> {
                         item {
-                            SettingsHeading("지도")
-                            Text("지도 밝기", style = MaterialTheme.typography.titleMedium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SettingsHeading("지도 밝기")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(AndoSpace.gap)) {
                                 for (theme in MapTheme.entries) {
                                     FilterChip(
                                         selected = model.mapTheme == theme, onClick = { model.changeMapTheme(theme) },
-                                        label = { Text(theme.label) }, modifier = Modifier.heightIn(min = 48.dp),
+                                        label = { Text(theme.label) }, modifier = Modifier.heightIn(min = AndoSpace.touch),
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = colors.primaryContainer,
                                             selectedLabelColor = colors.onPrimaryContainer,
@@ -97,7 +102,7 @@ internal fun SettingsContent(
                                 }
                             }
                             MapProviderRow(basemap, naverEnabled, naverFailure) { model.openTab(MainTab.MAP) }
-                            SettingsHeading("앱 정보", Modifier.padding(top = 12.dp))
+                            SettingsHeading("앱 정보", Modifier.padding(top = AndoSpace.section))
                             val update = model.appUpdate
                             SettingsRow(
                                 "앱 버전 ${BuildConfig.VERSION_NAME}",
@@ -107,7 +112,7 @@ internal fun SettingsContent(
                                 if (update != null) openLink(update.apkUrl) else openPage(SettingsPage.VERSIONS)
                             }
                             if (update != null) {
-                                TextButton(onClick = { openPage(SettingsPage.VERSIONS) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                TextButton(onClick = { openPage(SettingsPage.VERSIONS) }, modifier = Modifier.heightIn(min = AndoSpace.touch)) {
                                     Text("업데이트 내역")
                                 }
                             }
@@ -122,9 +127,9 @@ internal fun SettingsContent(
                     SettingsPage.VERSIONS -> {
                         items(releaseHistory, key = { it.version }) { release ->
                             val installed = release.version == BuildConfig.VERSION_NAME
-                            Column(Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(vertical = AndoSpace.gutter)) {
                                 Row(verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    horizontalArrangement = Arrangement.spacedBy(AndoSpace.gap)) {
                                     Text(release.version, style = MaterialTheme.typography.titleLarge,
                                         modifier = Modifier.semantics { heading() })
                                     if (installed) Text("설치된 버전", color = colors.primary,
@@ -132,7 +137,7 @@ internal fun SettingsContent(
                                 }
                                 for (change in release.changes) {
                                     Text(change, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                                        modifier = Modifier.padding(top = 8.dp))
+                                        modifier = Modifier.padding(top = AndoSpace.gap))
                                 }
                             }
                             HorizontalDivider(color = colors.outlineVariant)
@@ -147,19 +152,19 @@ internal fun SettingsContent(
                             if (sources.isEmpty()) {
                                 Text(
                                     if (model.datasetError) "시설 자료를 열 수 없어요." else "시설 출처를 불러오는 중…",
-                                    modifier = Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                                    modifier = Modifier.padding(top = AndoSpace.inset).semantics { liveRegion = LiveRegionMode.Polite },
                                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                                 )
                                 if (model.datasetError) TextButton(onClick = model::loadFacilities) { Text("다시 불러오기") }
                             }
                         }
                         items(sources, key = { it.title }) { source ->
-                            Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(top = AndoSpace.gutter, bottom = AndoSpace.tight)) {
                                 SettingsHeading(source.title)
                                 Text(source.coverage, style = MaterialTheme.typography.bodyMedium)
                                 Text("${source.reference} / ${source.license}",
                                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                                TextButton(onClick = { openLink(source.url) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                TextButton(onClick = { openLink(source.url) }, modifier = Modifier.heightIn(min = AndoSpace.touch)) {
                                     Text("원본 데이터 보기")
                                 }
                             }
@@ -171,20 +176,20 @@ internal fun SettingsContent(
                         Text("도보망과 서울 오프라인 지도는 OpenStreetMap 데이터를 사용합니다. 배경 지도 제공자는 지도에 표기됩니다.",
                             style = MaterialTheme.typography.bodyLarge)
                         TextButton(onClick = { openLink("https://www.openstreetmap.org/copyright") },
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("OpenStreetMap 저작권 및 ODbL") }
-                        HorizontalDivider(Modifier.padding(vertical = 12.dp), color = colors.outlineVariant)
+                            modifier = Modifier.heightIn(min = AndoSpace.touch)) { Text("OpenStreetMap 저작권 및 ODbL") }
+                        HorizontalDivider(Modifier.padding(vertical = AndoSpace.inset), color = colors.outlineVariant)
                         SettingsHeading("위치 정보 사용")
                         Text("위치 권한을 허용하면 앱을 열 때 기기에서 현재 위치를 확인합니다. 위치 공유를 누르면 Android 공유 화면이 열립니다. 지도 제공자는 화면에 표시할 영역의 요청을 받습니다.",
                             style = MaterialTheme.typography.bodyLarge)
-                        Text("저장한 장소는 이 기기에 보관합니다. 장소 검색의 저장 목록에서 개별 장소를 삭제할 수 있어요.",
-                            modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge)
+                        Text("저장한 장소와 직접 붙인 이름은 이 기기에 보관합니다. 장소 검색의 저장 목록에서 개별 장소를 삭제할 수 있어요.",
+                            modifier = Modifier.padding(top = AndoSpace.gap), style = MaterialTheme.typography.bodyLarge)
                         TextButton(
                             onClick = { openLink("https://openfreemap.org/privacy/") },
-                            modifier = Modifier.heightIn(min = 48.dp),
+                            modifier = Modifier.heightIn(min = AndoSpace.touch),
                         ) { Text("OpenFreeMap 개인정보처리방침") }
                         if (naverEnabled || naverFailure != null) TextButton(
                             onClick = { openLink("https://www.ncloud.com/policy/infou/infou") },
-                            modifier = Modifier.heightIn(min = 48.dp),
+                            modifier = Modifier.heightIn(min = AndoSpace.touch),
                         ) { Text("네이버 클라우드 개인정보처리방침") }
                     }
                 }
@@ -196,7 +201,7 @@ internal fun SettingsContent(
 @Composable
 private fun SettingsHeading(title: String, modifier: Modifier = Modifier) {
     Text(title, style = MaterialTheme.typography.titleMedium,
-        modifier = modifier.padding(bottom = 8.dp).semantics { heading() })
+        modifier = modifier.padding(bottom = AndoSpace.gap).semantics { heading() })
 }
 
 @Composable
@@ -204,15 +209,15 @@ private fun SettingsRow(title: String, detail: String, glyph: Glyph, hasUpdate: 
     val colors = MaterialTheme.colorScheme
     Surface(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
         Row(
-            Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.padding(vertical = AndoSpace.inset), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AndoSpace.inset),
         ) {
             Box(Modifier.size(35.dp).background(colors.primaryContainer, CircleShape),
                 contentAlignment = Alignment.Center) {
                 Mark(glyph, colors.onPrimaryContainer, size = 18.dp)
             }
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AndoSpace.gap)) {
                     Text(title, style = MaterialTheme.typography.titleMedium)
                     if (hasUpdate) Box(Modifier.size(8.dp).background(colors.error, CircleShape))
                 }
@@ -248,12 +253,12 @@ private fun MapProviderRow(
         NaverMapFailure.SDK_INITIALIZATION -> "네이버 지도를 시작하지 못했어요."
         null -> null
     }
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = AndoSpace.gap, bottom = AndoSpace.inset)) {
         Text("지도 연결", style = MaterialTheme.typography.titleMedium)
         Text(provider, color = colors.primary, style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (status != null) Text(status, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 4.dp))
+            modifier = Modifier.padding(top = AndoSpace.tight))
         if (basemap == BasemapState.LOADING) TextButton(onClick = openMap) { Text("지도에서 연결 확인") }
     }
     HorizontalDivider(color = colors.outlineVariant)

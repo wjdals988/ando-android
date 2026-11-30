@@ -48,6 +48,7 @@ internal class SeoulPlaceIndex private constructor(private val entries: List<Ent
         centerLatitude: Double,
         centerLongitude: Double,
         limit: Int = 36,
+        checkCancellation: () -> Unit = {},
     ): List<NamedPlace> {
         val compact = key(text)
         if (compact.isEmpty() || limit < 1) return emptyList()
@@ -61,6 +62,7 @@ internal class SeoulPlaceIndex private constructor(private val entries: List<Ent
             .thenBy { it.place.id }
         val best = PriorityQueue(minOf(limit, entries.size), order.reversed())
         for (entry in entries) {
+            checkCancellation()
             val matches = entry.nameKey.contains(compact) || entry.aliases.any { it.contains(compact) } ||
                 words.all { word -> entry.searchKey.contains(word) }
             if (!matches) continue

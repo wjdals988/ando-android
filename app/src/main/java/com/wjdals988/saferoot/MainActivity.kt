@@ -22,10 +22,12 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.wjdals988.saferoot.routing.RoutePoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.channelFlow
@@ -43,7 +45,8 @@ import kotlin.coroutines.resumeWithException
 class MainActivity : ComponentActivity() {
     private val model: ExploreModel by viewModels()
     private var surface by mutableStateOf<MapSurface?>(null)
-    private var pendingLocation: LocationRequest? = null
+    private var pendingLocation by mutableStateOf<LocationRequest?>(null)
+    private var activeLocation by mutableStateOf<LocationRequest?>(null)
     private var locationJob: Job? = null
     private var showingIntro by mutableStateOf(false)
     private var usingNaver by mutableStateOf(false)
@@ -59,9 +62,7 @@ class MainActivity : ComponentActivity() {
         if (hasLocationPermission()) {
             locate(request)
         } else {
-            if (request.action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
-            else model.message = "위치 권한을 허용하거나 지도에서 위치를 선택해 주세요."
-            model.finishLocationRequest(request)
+            locationFailed(request, LocationFailure.PERMISSION)
         }
     }
 
@@ -72,6 +73,18 @@ class MainActivity : ComponentActivity() {
         applySystemBarStyle()
         pendingLocation = savedInstanceState?.getString("locationAction")?.let { name ->
             LocationRequest(LocationAction.valueOf(name), savedInstanceState.getInt("locationRouteRevision").takeUnless { it == 0 })
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch {
+                    snapshotFlow { model.needsAutomaticRouteOrigin && !model.locationBusy && pendingLocation == null }
+                        .collect { ready -> if (ready) requestLocation(LocationAction.AUTO_ROUTE_START) }
+                }
+                launch {
+                    snapshotFlow { activeLocation?.takeUnless(model::isLocationRequestCurrent) }
+                        .collect { stale -> if (stale != null && stale == activeLocation) locationJob?.cancel() }
+                }
+            }
         }
         val clientId = BuildConfig.NAVER_MAP_CLIENT_ID
         if (clientId.isNotBlank() && savedInstanceState?.getInt("naverBuild") == BuildConfig.VERSION_CODE) {
@@ -155,6 +168,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        if (hasLocationPermission()) model.resumeRouteOriginWithPermission()
         if (!showingIntro || hasLocationPermission()) requestInitialLocation()
     }
 
@@ -224,19 +238,22 @@ class MainActivity : ComponentActivity() {
 
     private fun requestLocation(action: LocationAction) {
         if (model.locationBusy || pendingLocation != null) return
+        if (action == LocationAction.AUTO_ROUTE_START && !model.needsAutomaticRouteOrigin) return
+        val request = model.beginLocationRequest(action)
         if (hasLocationPermission()) {
-            locate(model.beginLocationRequest(action))
+            locate(request)
             return
         }
         val prompted = locationPreferences.getBoolean("asked", false)
-        if (action == LocationAction.INITIAL && prompted) {
-            model.initialLocation = InitialLocation.DENIED
+        if (prompted && (action == LocationAction.INITIAL || action == LocationAction.AUTO_ROUTE_START)) {
+            locationFailed(request, LocationFailure.PERMISSION)
             return
         }
-        if (action != LocationAction.INITIAL && prompted &&
+        if (prompted &&
             !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION) &&
             !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
         ) {
+            locationFailed(request, LocationFailure.PERMISSION, locationSettingsHint)
             launchExternal(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
                 locationSettingsHint,
@@ -245,7 +262,7 @@ class MainActivity : ComponentActivity() {
         }
         locationPreferences.edit().putBoolean("asked", true).apply()
         if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.PERMISSION
-        pendingLocation = model.beginLocationRequest(action)
+        pendingLocation = request
         askPermission.launch(arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -255,6 +272,7 @@ class MainActivity : ComponentActivity() {
     private fun locate(request: LocationRequest) {
         if (!model.isLocationRequestCurrent(request)) return
         val action = request.action
+        activeLocation = request
         model.locationBusy = true
         if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.FIXING
         locationJob = lifecycleScope.launch {
@@ -264,27 +282,37 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!model.isLocationRequestCurrent(request)) return@launch
                 if (location == null) {
-                    if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.UNAVAILABLE
-                    else model.message = "현재 위치를 찾지 못했어요. 위치 설정을 확인하거나 지도에서 골라 주세요."
+                    locationFailed(request, LocationFailure.UNAVAILABLE)
                     return@launch
                 }
                 val point = RoutePoint(location.latitude, location.longitude)
                 val approximate = !hasFineLocation() || locationAccuracy(location) > 100f
-                model.onLocation(point, request, approximate)
+                model.onLocation(point, request, approximate, location.elapsedRealtimeNanos)
                 if (action == LocationAction.SHARE) shareLocation(point, approximate)
             } catch (_: SecurityException) {
-                if (model.isLocationRequestCurrent(request)) {
-                    if (action == LocationAction.INITIAL) model.initialLocation = InitialLocation.DENIED
-                    else model.message = locationSettingsHint
-                }
+                locationFailed(request, LocationFailure.PERMISSION, locationSettingsHint)
             } finally {
                 if (action == LocationAction.INITIAL && model.initialLocation == InitialLocation.FIXING) {
                     model.initialLocation = InitialLocation.WAITING
                 }
                 model.finishLocationRequest(request)
+                activeLocation = null
                 model.locationBusy = false
             }
         }
+    }
+
+    private fun locationFailed(request: LocationRequest, reason: LocationFailure, detail: String? = null) {
+        if (!model.isLocationRequestCurrent(request)) return
+        if (request.action == LocationAction.INITIAL) {
+            model.initialLocation = if (reason == LocationFailure.PERMISSION) InitialLocation.DENIED else InitialLocation.UNAVAILABLE
+        } else if (request.action != LocationAction.AUTO_ROUTE_START) {
+            model.message = detail ?: when (reason) {
+                LocationFailure.PERMISSION -> "위치 권한을 허용하거나 지도에서 위치를 선택해 주세요."
+                LocationFailure.UNAVAILABLE -> "현재 위치를 찾지 못했어요. 위치 설정을 확인하거나 지도에서 골라 주세요."
+            }
+        }
+        model.failLocationRequest(request, reason)
     }
 
     private suspend fun currentLocation(quick: Boolean): Location? {
@@ -324,9 +352,7 @@ class MainActivity : ComponentActivity() {
         location.accuracy.takeIf { location.hasAccuracy() && it.isFinite() && it >= 0f } ?: Float.POSITIVE_INFINITY
 
     private fun lastLocation(manager: LocationManager, provider: String): Location? = try {
-        manager.getLastKnownLocation(provider)?.takeIf {
-            SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0..30_000_000_000L
-        }
+        manager.getLastKnownLocation(provider)?.takeIf { isUsableLocation(it, maxAgeNanos = 30_000_000_000L) }
     } catch (_: SecurityException) {
         null
     }
@@ -340,9 +366,7 @@ class MainActivity : ComponentActivity() {
                     manager, provider, cancel, ContextCompat.getMainExecutor(this),
                 ) { result ->
                     if (continuation.isActive) {
-                        val fresh = result?.takeIf {
-                            SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos in 0..60_000_000_000L
-                        }
+                        val fresh = result?.takeIf { isUsableLocation(it, maxAgeNanos = CURRENT_ORIGIN_MAX_AGE_NANOS) }
                         continuation.resume(fresh)
                     }
                 }
@@ -354,6 +378,10 @@ class MainActivity : ComponentActivity() {
                 if (continuation.isActive) continuation.resume(null)
             }
         }
+
+    private fun isUsableLocation(location: Location, maxAgeNanos: Long): Boolean =
+        location.latitude in -90.0..90.0 && location.longitude in -180.0..180.0 &&
+            isRecentLocationFix(location.elapsedRealtimeNanos, SystemClock.elapsedRealtimeNanos(), maxAgeNanos)
 
     private fun openDialer() {
         launchExternal(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")), "이 기기에서 전화 앱을 열 수 없어요.")

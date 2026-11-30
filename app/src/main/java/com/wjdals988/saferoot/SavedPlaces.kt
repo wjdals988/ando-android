@@ -12,10 +12,34 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.math.roundToInt
 
+internal const val SAVED_PLACE_NAME_LIMIT = 40
+
+internal data class SavedPlace(val place: Place, val label: String? = null) {
+    val key: String get() = place.savedPlaceKey()
+    val displayName: String get() = label ?: place.name
+
+    fun withName(name: String): SavedPlace? {
+        val normalized = normalizeSavedPlaceName(name)
+        if (normalized.codePointCount(0, normalized.length) > SAVED_PLACE_NAME_LIMIT) return null
+        return copy(label = normalized.takeUnless { it.isEmpty() || it == place.name })
+    }
+}
+
+internal fun List<SavedPlace>.matchingSavedPlaces(query: String): List<SavedPlace> {
+    if (query.isBlank()) return this
+    val words = query.trim().split(Regex("\\s+"))
+    return filter { saved ->
+        words.all { word -> saved.displayName.contains(word, true) || saved.place.name.contains(word, true) }
+    }
+}
+
+internal fun normalizeSavedPlaceName(name: String): String =
+    name.lineSequence().map(String::trim).filter(String::isNotEmpty).joinToString(" ")
+
 internal class SavedPlacesStore(directory: File) {
     private val file = AtomicFile(File(directory, "saved_places.dat"))
 
-    fun read(): List<Place> = synchronized(diskLock) {
+    fun read(): List<SavedPlace> = synchronized(diskLock) {
         try {
             SavedPlacesCodec.decode(file.readFully())
         } catch (_: FileNotFoundException) {
@@ -23,7 +47,7 @@ internal class SavedPlacesStore(directory: File) {
         }
     }
 
-    fun write(places: List<Place>) = synchronized(diskLock) {
+    fun write(places: List<SavedPlace>) = synchronized(diskLock) {
         val bytes = SavedPlacesCodec.encode(places)
         val output = file.startWrite()
         try {
@@ -48,14 +72,16 @@ internal fun Place.savedPlaceKey(): String {
 }
 
 internal object SavedPlacesCodec {
-    private const val VERSION = 1
+    private const val ORIGINAL_VERSION = 1
+    private const val VERSION = 2
 
-    fun encode(places: List<Place>): ByteArray {
+    fun encode(places: List<SavedPlace>): ByteArray {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { output ->
             output.writeInt(VERSION)
             output.writeInt(places.size)
-            for (place in places) {
+            for (saved in places) {
+                val place = saved.place
                 output.writeUTF(place.name)
                 output.writeDouble(place.point.latitude)
                 output.writeDouble(place.point.longitude)
@@ -73,13 +99,15 @@ internal object SavedPlacesCodec {
                     output.writeUTF(facility.source)
                     output.writeUTF(facility.updated)
                 }
+                output.writeUTF(saved.label.orEmpty())
             }
         }
         return bytes.toByteArray()
     }
 
-    fun decode(bytes: ByteArray): List<Place> = DataInputStream(bytes.inputStream()).use { input ->
-        require(input.readInt() == VERSION) { "Unsupported saved places format" }
+    fun decode(bytes: ByteArray): List<SavedPlace> = DataInputStream(bytes.inputStream()).use { input ->
+        val version = input.readInt()
+        require(version in ORIGINAL_VERSION..VERSION) { "Unsupported saved places format" }
         val count = input.readInt()
         require(count in 0..bytes.size / 16) { "Invalid saved places count" }
         val places = List(count) {
@@ -95,7 +123,10 @@ internal object SavedPlacesCodec {
                 Facility(id, type, facilityName, facilityPoint.latitude, facilityPoint.longitude,
                     input.readUTF(), input.readUTF(), input.readUTF())
             } else null
-            Place(name, point, subtitle, facility, category)
+            val saved = SavedPlace(Place(name, point, subtitle, facility, category))
+            if (version == ORIGINAL_VERSION) saved else {
+                requireNotNull(saved.withName(input.readUTF())) { "Invalid saved place name" }
+            }
         }
         require(input.read() == -1) { "Unexpected data after saved places" }
         places

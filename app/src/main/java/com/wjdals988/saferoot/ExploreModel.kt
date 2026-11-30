@@ -65,8 +65,28 @@ internal enum class MainTab(val title: String, val glyph: Glyph) {
 
 internal enum class Panel { NEARBY, DETAIL, SEARCH, HELP, FILTERS }
 internal enum class Endpoint(val title: String) { START("출발지"), DESTINATION("목적지") }
-internal enum class LocationAction { INITIAL, CENTER, ROUTE_START, QUICK_ROUTE, SHARE }
-internal data class LocationRequest(val action: LocationAction, val routeRevision: Int? = null)
+internal enum class LocationAction(val setsRouteOrigin: Boolean = false) {
+    INITIAL, CENTER, AUTO_ROUTE_START(true), ROUTE_START(true), QUICK_ROUTE(true), SHARE,
+}
+internal data class LocationRequest(val action: LocationAction, val routeRevision: Int? = null) {
+    fun isCurrent(activeRouteRequest: LocationRequest?, inRoute: Boolean): Boolean =
+        !action.setsRouteOrigin || (inRoute && this == activeRouteRequest)
+}
+internal const val CURRENT_ORIGIN_MAX_AGE_NANOS = 60_000_000_000L
+
+internal fun isRecentLocationFix(fixTimeNanos: Long, nowNanos: Long, maxAgeNanos: Long): Boolean =
+    fixTimeNanos > 0 && fixTimeNanos <= nowNanos && nowNanos - fixTimeNanos <= maxAgeNanos
+
+internal enum class LocationFailure { PERMISSION, UNAVAILABLE }
+internal sealed interface RouteOrigin {
+    data object Default : RouteOrigin
+    data object Manual : RouteOrigin
+    data class Current(val fixTimeNanos: Long) : RouteOrigin
+    data class Unavailable(val reason: LocationFailure) : RouteOrigin
+
+    fun isOutdated(nowNanos: Long): Boolean =
+        this is Current && !isRecentLocationFix(fixTimeNanos, nowNanos, CURRENT_ORIGIN_MAX_AGE_NANOS)
+}
 internal enum class InitialLocation { WAITING, PERMISSION, FIXING, READY, DENIED, UNAVAILABLE }
 internal enum class MapTheme(val label: String) { DAY("밝게"), SYSTEM("시스템"), NIGHT("어둡게") }
 internal enum class RouteProgress(val label: String) {
@@ -108,7 +128,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         private set
     var selectedPlace by mutableStateOf<Place?>(null)
         private set
-    var savedPlaces by mutableStateOf<List<Place>>(emptyList())
+    var savedPlaces by mutableStateOf<List<SavedPlace>>(emptyList())
         private set
     var savedPlacesLoading by mutableStateOf(false)
         private set
@@ -122,6 +142,12 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         private set
     var locationBusy by mutableStateOf(false)
     val awaitingRouteLocation: Boolean get() = routeLocationRequest?.let(::isLocationRequestCurrent) == true
+    val needsAutomaticRouteOrigin: Boolean get() = tab == MainTab.ROUTE && !showingRouteResults &&
+        routeOrigin == RouteOrigin.Default && !awaitingRouteLocation &&
+        picking != Endpoint.START && !(panel == Panel.SEARCH && searchEndpoint == Endpoint.START)
+    val currentOriginPending: Boolean get() = awaitingRouteLocation || needsAutomaticRouteOrigin
+    val currentOriginUnavailable: Boolean get() = routeOrigin is RouteOrigin.Unavailable
+    val usesCurrentOrigin: Boolean get() = routeOrigin != RouteOrigin.Manual || awaitingRouteLocation
     var initialLocation by mutableStateOf(InitialLocation.WAITING)
     private var mayCenterOnInitialLocation = true
     var positionIsApproximate by mutableStateOf(false)
@@ -149,6 +175,9 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         private set
     var searchResults by mutableStateOf<List<Place>>(emptyList())
         private set
+    private var searchDataLoading by mutableStateOf(false)
+    private var placeDataAvailable by mutableStateOf(false)
+    val searchDataAvailable: Boolean get() = repository != null || placeDataAvailable
 
     private var searchJob: Job? = null
     private var facilityLoadJob: Job? = null
@@ -157,11 +186,12 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     private var routeGeneration = 0
     private var routeLocationRevision = 0
     private var routeLocationRequest by mutableStateOf<LocationRequest?>(null)
+    private var routeOrigin by mutableStateOf<RouteOrigin>(RouteOrigin.Default)
     private var nextUpdateCheck = 0L
     private var helpReturnPanel: Panel? = null
     private var places = emptyList<Place>()
     private var namedPlaces: SeoulPlaceIndex? = null
-    private var quickDestination: Place? = null
+    private var compareAfterLocation: Place? = null
     private val savedPlacesStore = SavedPlacesStore(application.noBackupFilesDir)
 
     init {
@@ -187,22 +217,38 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun isSavedPlace(place: Place): Boolean {
+    fun savedPlaceFor(place: Place): SavedPlace? {
         val key = place.savedPlaceKey()
-        return savedPlaces.any { it.savedPlaceKey() == key }
+        return savedPlaces.firstOrNull { it.key == key }
     }
 
-    fun toggleSavedPlace(place: Place) {
-        if (isSavedPlace(place)) removeSavedPlace(place) else savePlaces(listOf(place) + savedPlaces)
+    fun placeDisplayName(place: Place): String = savedPlaceFor(place)?.displayName ?: place.name
+
+    fun savePlace(place: Place, name: String = "", onSaved: (() -> Unit)? = null) {
+        if (!canEditSavedPlaces || savedPlaceFor(place) != null) return
+        val entry = SavedPlace(place).withName(name) ?: return
+        savePlaces(listOf(entry) + savedPlaces, onSaved)
+    }
+
+    fun renameSavedPlace(place: Place, name: String, onSaved: () -> Unit) {
+        if (!canEditSavedPlaces) return
+        val existing = savedPlaceFor(place) ?: return
+        val renamed = existing.withName(name) ?: return
+        if (existing == renamed) {
+            savedPlacesProblem = null
+            onSaved()
+            return
+        }
+        savePlaces(savedPlaces.map { if (it.key == existing.key) renamed else it }, onSaved)
     }
 
     fun removeSavedPlace(place: Place) {
         val key = place.savedPlaceKey()
-        val remaining = savedPlaces.filterNot { it.savedPlaceKey() == key }
+        val remaining = savedPlaces.filterNot { it.key == key }
         if (remaining.size != savedPlaces.size) savePlaces(remaining)
     }
 
-    private fun savePlaces(places: List<Place>) {
+    private fun savePlaces(places: List<SavedPlace>, onSaved: (() -> Unit)? = null) {
         if (!canEditSavedPlaces) return
         savingPlaces = true
         savedPlacesProblem = null
@@ -210,9 +256,10 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             try {
                 withContext(Dispatchers.IO) { savedPlacesStore.write(places) }
                 savedPlaces = places
+                onSaved?.invoke()
             } catch (_: IOException) {
                 savedPlacesProblem = "저장한 장소를 변경하지 못했어요. 다시 시도해 주세요."
-                if (panel == null) message = savedPlacesProblem
+                if (panel == null && onSaved == null) message = savedPlacesProblem
             } finally {
                 savingPlaces = false
             }
@@ -222,25 +269,11 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     fun loadFacilities() {
         if (facilityLoadJob?.isActive == true) return
         datasetError = false
+        searchDataLoading = true
         facilityLoadJob = viewModelScope.launch {
+            val app = getApplication<Application>()
             try {
-                val app = getApplication<Application>()
                 repository = withContext(Dispatchers.IO) { FacilityRepository.load(app) }
-                namedPlaces = withContext(Dispatchers.IO) { runCatching { SeoulPlaceIndex.load(app) }.getOrNull() }
-                places = withContext(Dispatchers.IO) {
-                    runCatching {
-                        app.assets.open("routing_places.tsv").bufferedReader().useLines { lines ->
-                            lines.mapNotNull { line ->
-                                val cells = line.split('\t')
-                                val latitude = cells.getOrNull(1)?.toDoubleOrNull()
-                                val longitude = cells.getOrNull(2)?.toDoubleOrNull()
-                                if (latitude == null || longitude == null) null
-                                else Place(cells[0], RoutePoint(latitude, longitude), "장소")
-                            }.toList()
-                        }
-                    }.getOrDefault(emptyList())
-                }
-                if (searchText.isNotBlank()) search(searchText)
             } catch (error: java.io.IOException) {
                 datasetError = true
             } catch (error: org.json.JSONException) {
@@ -248,6 +281,23 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
             } catch (error: IllegalArgumentException) {
                 datasetError = true
             }
+            namedPlaces = withContext(Dispatchers.IO) { runCatching { SeoulPlaceIndex.load(app) }.getOrNull() }
+            places = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.assets.open("routing_places.tsv").bufferedReader().useLines { lines ->
+                        lines.mapNotNull { line ->
+                            val cells = line.split('\t')
+                            val latitude = cells.getOrNull(1)?.toDoubleOrNull()
+                            val longitude = cells.getOrNull(2)?.toDoubleOrNull()
+                            if (latitude == null || longitude == null) null
+                            else Place(cells[0], RoutePoint(latitude, longitude), "장소")
+                        }.toList()
+                    }
+                }.getOrDefault(emptyList())
+            }
+            placeDataAvailable = namedPlaces != null || places.isNotEmpty()
+            searchDataLoading = false
+            if (panel == Panel.SEARCH && searchText.isNotBlank()) search(searchText)
         }
     }
 
@@ -299,7 +349,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     }
 
     fun beginMapPick(endpoint: Endpoint) {
-        if (endpoint == Endpoint.START) cancelRouteLocation()
+        if (endpoint == Endpoint.START) cancelRouteLocation() else compareAfterLocation = null
         cancelInitialCentering()
         panel = null
         picking = endpoint
@@ -315,7 +365,9 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         val tabChanged = tab != destination
         if (tabChanged) cancelRouteLocation()
         tab = destination
-        if (tabChanged && destination == MainTab.ROUTE && showingRouteResults) fitRouteResults()
+        if (tabChanged && destination == MainTab.ROUTE) {
+            if (showingRouteResults) fitRouteResults() else prepareRouteOrigin()
+        }
         if (destination == MainTab.MORE) checkForAppUpdate()
     }
 
@@ -336,6 +388,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
 
     fun editRoute() {
         if (routeBusy) clearResults() else showingRouteResults = false
+        prepareRouteOrigin()
     }
 
     fun reopenRouteResults() {
@@ -345,6 +398,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
 
     fun beginSearch(endpoint: Endpoint? = null) {
         if (endpoint == Endpoint.START) cancelRouteLocation()
+        if (endpoint == Endpoint.DESTINATION) compareAfterLocation = null
         searchEndpoint = endpoint
         searchText = ""
         searchResults = emptyList()
@@ -359,33 +413,19 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         searchJob?.cancel()
         val query = text.trim()
         searchResults = emptyList()
-        searching = query.isNotEmpty()
-        if (query.isEmpty() || repository == null) return
+        searching = query.isNotEmpty() && (searchDataLoading || searchDataAvailable)
+        if (!searching || searchDataLoading) return
         val center = viewport?.center ?: CITY_CENTER
         val facilities = repository?.all.orEmpty()
         val indexedPlaces = places
         val namedIndex = namedPlaces
+        val forEndpoint = searchEndpoint != null
         searchJob = viewModelScope.launch {
             delay(130)
             searchResults = withContext(Dispatchers.Default) {
-                val words = query.split(Regex("\\s+"))
-                fun matches(value: String) = words.all { value.contains(it, ignoreCase = true) }
-                val foundPlaces = indexedPlaces.filter { matches(it.name) }
-                val namedMatches = namedIndex?.search(query, center.latitude, center.longitude).orEmpty()
-                val scope = this
-                val foundFacilities = facilities.asSequence().filter {
-                    scope.ensureActive()
-                    words.all { word ->
-                        it.name.contains(word, ignoreCase = true) || it.address.contains(word, ignoreCase = true)
-                    }
-                }.map(Facility::asPlace)
-                (foundPlaces.asSequence() + namedMatches.asSequence().map(NamedPlace::asPlace) + foundFacilities)
-                    .distinctBy { Triple(it.name, it.point.latitude, it.point.longitude) }
-                    .sortedWith(
-                        compareByDescending<Place> { it.name.equals(query, ignoreCase = true) }
-                            .thenByDescending { it.name.startsWith(query, ignoreCase = true) }
-                            .thenBy { distanceMeters(center, it.point) },
-                    ).take(36).toList()
+                val namedMatches = namedIndex?.search(query, center.latitude, center.longitude) { ensureActive() }
+                    .orEmpty().map(NamedPlace::asPlace)
+                rankPlaceSearch(query, center, namedMatches, indexedPlaces, facilities, forEndpoint) { ensureActive() }
             }
             searching = false
         }
@@ -396,6 +436,9 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         if (endpoint != null) {
             setEndpoint(endpoint, place)
             panel = null
+            val points = listOfNotNull(start?.point, destination?.point).distinct()
+            if (points.size == 1) moveTo(place.point, 16.2)
+            else cameraRequest = CameraRequest(points)
             return
         }
         selectPlace(place, move = true)
@@ -404,24 +447,28 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
     fun routeToSelected(): Boolean {
         val place = selectedPlace ?: return false
         setEndpoint(Endpoint.DESTINATION, place)
+        cancelRouteLocation()
         start = null
+        routeOrigin = RouteOrigin.Default
         clearSelectedPlace()
         openTab(MainTab.ROUTE)
-        quickDestination = place
+        compareAfterLocation = place
         return true
     }
 
     fun setEndpoint(endpoint: Endpoint, place: Place) {
-        if (endpoint == Endpoint.START || routeLocationRequest?.action == LocationAction.QUICK_ROUTE) {
-            cancelRouteLocation()
-        } else {
-            quickDestination = null
-        }
         message = null
         clearResults()
         when (endpoint) {
-            Endpoint.START -> start = place
-            Endpoint.DESTINATION -> destination = place
+            Endpoint.START -> {
+                cancelRouteLocation()
+                routeOrigin = RouteOrigin.Manual
+                start = place
+            }
+            Endpoint.DESTINATION -> {
+                compareAfterLocation = null
+                destination = place
+            }
         }
     }
 
@@ -433,50 +480,78 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         cancelRouteLocation()
         clearResults()
         message = null
+        routeOrigin = RouteOrigin.Manual
         start = target
         destination = origin
     }
 
-    fun beginLocationRequest(action: LocationAction): LocationRequest = when (action) {
-        LocationAction.ROUTE_START, LocationAction.QUICK_ROUTE -> {
-            message = null
-            LocationRequest(action, ++routeLocationRevision).also { routeLocationRequest = it }
-        }
-        else -> LocationRequest(action)
+    fun beginLocationRequest(action: LocationAction): LocationRequest {
+        if (!action.setsRouteOrigin) return LocationRequest(action)
+        message = null
+        refreshOutdatedRouteOrigin()
+        if (start == null) routeOrigin = RouteOrigin.Default
+        return LocationRequest(action, ++routeLocationRevision).also { routeLocationRequest = it }
     }
 
-    fun isLocationRequestCurrent(request: LocationRequest): Boolean = when (request.action) {
-        LocationAction.ROUTE_START -> tab == MainTab.ROUTE && request == routeLocationRequest
-        LocationAction.QUICK_ROUTE -> tab == MainTab.ROUTE && request == routeLocationRequest &&
-            quickDestination != null && quickDestination == destination
-        else -> true
-    }
+    fun isLocationRequestCurrent(request: LocationRequest): Boolean =
+        request.isCurrent(routeLocationRequest, inRoute = tab == MainTab.ROUTE)
 
     fun finishLocationRequest(request: LocationRequest) {
-        if (request == routeLocationRequest) cancelRouteLocation()
+        if (request == routeLocationRequest) routeLocationRequest = null
     }
 
     private fun cancelRouteLocation() {
         routeLocationRequest = null
-        quickDestination = null
+        compareAfterLocation = null
     }
 
-    fun onLocation(point: RoutePoint, request: LocationRequest, approximate: Boolean) {
+    fun resumeRouteOriginWithPermission() {
+        if (routeOrigin == RouteOrigin.Unavailable(LocationFailure.PERMISSION)) routeOrigin = RouteOrigin.Default
+    }
+
+    fun failLocationRequest(request: LocationRequest, reason: LocationFailure) {
+        if (!isLocationRequestCurrent(request) || !request.action.setsRouteOrigin) return
+        if (start == null) routeOrigin = RouteOrigin.Unavailable(reason)
+        compareAfterLocation = null
+        finishLocationRequest(request)
+    }
+
+    private fun prepareRouteOrigin() {
+        if (routeOrigin is RouteOrigin.Unavailable) routeOrigin = RouteOrigin.Default
+        refreshOutdatedRouteOrigin()
+    }
+
+    private fun refreshOutdatedRouteOrigin(): Boolean {
+        if (!routeOrigin.isOutdated(SystemClock.elapsedRealtimeNanos())) return false
+        routeOrigin = RouteOrigin.Default
+        start = null
+        clearResults()
+        return true
+    }
+
+    fun onLocation(point: RoutePoint, request: LocationRequest, approximate: Boolean, fixTimeNanos: Long) {
         if (!isLocationRequestCurrent(request)) return
         val action = request.action
+        if (action.setsRouteOrigin &&
+            !isRecentLocationFix(fixTimeNanos, SystemClock.elapsedRealtimeNanos(), CURRENT_ORIGIN_MAX_AGE_NANOS)
+        ) {
+            failLocationRequest(request, LocationFailure.UNAVAILABLE)
+            return
+        }
         userLocation = point
         positionIsApproximate = approximate
         initialLocation = InitialLocation.READY
         if (action == LocationAction.INITIAL) {
             if (mayCenterOnInitialLocation) moveTo(point, if (approximate) 14.4 else 16.1)
-        } else if (action == LocationAction.ROUTE_START) {
-            setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
-        } else if (action == LocationAction.QUICK_ROUTE) {
-            if (start == null && panel == null && picking == null) {
-                setEndpoint(Endpoint.START, Place(if (approximate) "내 위치 (대략)" else "내 위치", point))
-                compareRoutes()
-            }
-            quickDestination = null
+        } else if (action.setsRouteOrigin) {
+            finishLocationRequest(request)
+            val compare = compareAfterLocation != null && compareAfterLocation == destination && panel == null && picking == null
+            compareAfterLocation = null
+            message = null
+            clearResults()
+            routeOrigin = RouteOrigin.Current(fixTimeNanos)
+            start = Place(if (approximate) "내 위치 (대략)" else "내 위치", point)
+            if (compare) compareRoutes()
         } else if (action == LocationAction.CENTER) {
             moveTo(point, if (approximate) 14.4 else 16.6)
         }
@@ -484,6 +559,11 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
 
     fun cancelInitialCentering() {
         mayCenterOnInitialLocation = false
+    }
+
+    fun onManualMapMove() {
+        cancelInitialCentering()
+        cameraRequest = null
     }
 
     fun nudgeMap(vertical: Double, horizontal: Double): Boolean {
@@ -512,10 +592,16 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         path?.let { cameraRequest = CameraRequest(it.points) }
     }
 
+    fun showWholeRoute() = fitRouteResults(includeAll = true)
+
     fun compareRoutes() {
         if (awaitingRouteLocation) return
-        val origin = start ?: return
         val target = destination ?: return
+        if (refreshOutdatedRouteOrigin()) {
+            compareAfterLocation = target
+            return
+        }
+        val origin = start ?: return
         val data = repository ?: return
         message = null
         if (origin.point == target.point) {
@@ -559,10 +645,11 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    private fun fitRouteResults() {
+    private fun fitRouteResults(includeAll: Boolean = false) {
         val result = routes ?: return
-        val points = if (useAlternative && result.alternative != null) result.alternative.points
-            else result.standard.points + result.alternative?.points.orEmpty()
+        val points = if (!includeAll && useAlternative && result.alternative != null) result.alternative.points
+            else result.overviewPoints(start?.point, destination?.point)
+        cancelInitialCentering()
         cameraRequest = CameraRequest(points)
     }
 
@@ -608,6 +695,9 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         cameraRequest = CameraRequest(listOf(point), zoom)
     }
 }
+
+internal fun RouteOptions.overviewPoints(origin: RoutePoint?, destination: RoutePoint?): List<RoutePoint> =
+    standard.points + alternative?.points.orEmpty() + listOfNotNull(origin, destination)
 
 internal fun Facility.point() = RoutePoint(latitude, longitude)
 

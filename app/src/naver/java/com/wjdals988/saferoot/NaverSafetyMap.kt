@@ -55,6 +55,7 @@ internal fun createNaverMapView(context: Context, clientId: String): MapView {
             .tiltGesturesEnabled(false)
             .compassEnabled(false)
             .zoomControlEnabled(false)
+            .scaleBarEnabled(false)
             .locationButtonEnabled(false)
             .indoorLevelPickerEnabled(false)
             .useTextureView(true),
