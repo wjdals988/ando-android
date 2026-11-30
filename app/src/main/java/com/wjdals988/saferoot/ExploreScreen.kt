@@ -1198,7 +1198,9 @@ private fun EndpointField(
                 }
             }
             TextButton(onClick = { model.beginMapPick(endpoint) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("${endpoint.title} 선택")
+                Text("지도에서 선택", modifier = Modifier.clearAndSetSemantics {
+                    contentDescription = "지도에서 ${endpoint.title} 선택"
+                })
             }
         }
     }
