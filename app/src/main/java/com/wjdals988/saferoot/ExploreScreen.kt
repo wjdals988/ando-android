@@ -1453,7 +1453,7 @@ private fun EndpointField(
     val fieldColor = if (isDestination) colors.primaryContainer else colors.surfaceVariant
     val fieldInk = if (isDestination) colors.onPrimaryContainer else colors.onSurfaceVariant
     val value = place?.let(model::placeDisplayName) ?: when {
-        isDestination -> "상호명·랜드마크 검색"
+        isDestination -> "상호·장소 검색"
         model.usesCurrentOrigin -> "내 위치"
         else -> "출발지 선택"
     }
