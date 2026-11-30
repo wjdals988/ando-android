@@ -12,7 +12,7 @@
 
 ## 버전과 변경 내역
 
-1.6.1의 Android `versionCode`는 11이다. 새 버전은 `app/build.gradle.kts`에서 사용자용 `versionName`과 증가하는 `versionCode`를 지정하고, `SettingsScreen.kt`의 `releaseHistory`에 실제 변경 내역을 한 항목 추가한다. 더보기의 설치 버전 표시에는 빌드의 `VERSION_NAME`을 사용한다. 앱 이름과 아이콘이 바뀌어도 패키지와 설치본 서명 키를 유지하면 기존 앱에서 업데이트할 수 있다.
+1.7.0의 Android `versionCode`는 12이다. 새 버전은 `app/build.gradle.kts`에서 사용자용 `versionName`과 증가하는 `versionCode`를 지정하고, `SettingsScreen.kt`의 `releaseHistory`에 실제 변경 내역을 한 항목 추가한다. 더보기의 설치 버전 표시에는 빌드의 `VERSION_NAME`을 사용한다. 앱 이름과 아이콘이 바뀌어도 패키지와 설치본 서명 키를 유지하면 기존 앱에서 업데이트할 수 있다.
 
 GitHub에서 `v1.3.0`과 같이 `v`를 붙인 안정 버전 태그로 릴리스를 만들고 `ando-1.3.0.apk`와 같이 버전이 들어간 이름으로 설치 APK를 첨부한다. 기존 설치본과 서명 키가 같은 APK를 사용한다. 더보기는 최신 릴리스의 버전과 APK를 확인한 뒤 설치 버전보다 새로울 때 다운로드를 표시한다. [GitHub Releases](https://github.com/wjdals988/ando-android/releases)
 

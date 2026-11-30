@@ -1386,7 +1386,7 @@ private fun RoutePlanner(model: ExploreModel, locate: (LocationAction) -> Unit) 
             ) {
                 EndpointField(Endpoint.DESTINATION, model.destination, model, locate)
                 EndpointField(Endpoint.START, model.start, model, locate)
-                InlineMessage(model.routeError ?: model.message?.takeUnless { model.currentOriginUnavailable })
+                InlineMessage(model.routeError ?: model.message?.takeUnless { model.originFailure != null })
                 if (model.repository == null) {
                     Text(
                         if (model.datasetError) "시설 데이터를 열 수 없어요." else "도보 경로에 필요한 시설 정보를 불러오고 있어요.",
@@ -1460,10 +1460,10 @@ private fun EndpointField(
     val originStatus = when {
         isDestination -> null
         model.currentOriginPending -> "위치 확인 중…"
-        model.currentOriginUnavailable -> model.message ?: "내 위치를 확인하지 못했어요."
+        model.originFailure != null -> model.message ?: model.originFailure?.hint
         else -> null
     }
-    val canResetOrigin = !isDestination && (!model.usesCurrentOrigin || model.currentOriginUnavailable)
+    val canResetOrigin = !isDestination && (!model.usesCurrentOrigin || model.originFailure != null)
     val showMapPick = isDestination || (place == null && !model.currentOriginPending)
     Column(Modifier.fillMaxWidth()) {
         Surface(

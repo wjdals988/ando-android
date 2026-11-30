@@ -307,10 +307,7 @@ class MainActivity : ComponentActivity() {
         if (request.action == LocationAction.INITIAL) {
             model.initialLocation = if (reason == LocationFailure.PERMISSION) InitialLocation.DENIED else InitialLocation.UNAVAILABLE
         } else if (request.action != LocationAction.AUTO_ROUTE_START) {
-            model.message = detail ?: when (reason) {
-                LocationFailure.PERMISSION -> "위치 권한을 허용하거나 지도에서 위치를 선택해 주세요."
-                LocationFailure.UNAVAILABLE -> "현재 위치를 찾지 못했어요. 위치 설정을 확인하거나 지도에서 골라 주세요."
-            }
+            model.message = detail ?: reason.hint
         }
         model.failLocationRequest(request, reason)
     }

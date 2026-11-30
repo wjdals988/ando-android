@@ -77,7 +77,10 @@ internal const val CURRENT_ORIGIN_MAX_AGE_NANOS = 60_000_000_000L
 internal fun isRecentLocationFix(fixTimeNanos: Long, nowNanos: Long, maxAgeNanos: Long): Boolean =
     fixTimeNanos > 0 && fixTimeNanos <= nowNanos && nowNanos - fixTimeNanos <= maxAgeNanos
 
-internal enum class LocationFailure { PERMISSION, UNAVAILABLE }
+internal enum class LocationFailure(val hint: String) {
+    PERMISSION("위치 권한을 허용하거나 지도에서 위치를 선택해 주세요."),
+    UNAVAILABLE("현재 위치를 찾지 못했어요. 위치 설정을 확인하거나 지도에서 골라 주세요."),
+}
 internal sealed interface RouteOrigin {
     data object Default : RouteOrigin
     data object Manual : RouteOrigin
@@ -146,7 +149,7 @@ internal class ExploreModel(application: Application) : AndroidViewModel(applica
         routeOrigin == RouteOrigin.Default && !awaitingRouteLocation &&
         picking != Endpoint.START && !(panel == Panel.SEARCH && searchEndpoint == Endpoint.START)
     val currentOriginPending: Boolean get() = awaitingRouteLocation || needsAutomaticRouteOrigin
-    val currentOriginUnavailable: Boolean get() = routeOrigin is RouteOrigin.Unavailable
+    val originFailure: LocationFailure? get() = (routeOrigin as? RouteOrigin.Unavailable)?.reason
     val usesCurrentOrigin: Boolean get() = routeOrigin != RouteOrigin.Manual || awaitingRouteLocation
     var initialLocation by mutableStateOf(InitialLocation.WAITING)
     private var mayCenterOnInitialLocation = true
